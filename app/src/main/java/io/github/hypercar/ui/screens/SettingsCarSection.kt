@@ -435,6 +435,14 @@ internal fun AutoConnectSection(startup: io.github.hypercar.session.StartupReadi
 }
 
 
+private val bmwClusterProfiles = setOf(
+    HeadUnitProfiles.BMW_ID6.id,
+    HeadUnitProfiles.BMW_ID85.id,
+    HeadUnitProfiles.BMW_ID9.id,
+    HeadUnitProfiles.MOTORCYCLE_ID,
+    HeadUnitProfiles.WIRELESS_BOX_ID,
+)
+
 /** 「3 分钟前」这类相对时间；用于远程车型列表的更新时间提示。 */
 @Composable
 private fun agoText(atMillis: Long): String {
@@ -506,6 +514,21 @@ internal fun HeadUnitSection(target: ProjectionTarget, connected: Boolean, onOpe
                 onSelect = {
                     if (it != fps && !HyperCarRepo.hasCurrentSession) {
                         SettingsStore.mhi2qClusterFps = it
+                        SettingsRevision.bump()
+                    }
+                },
+            )
+        }
+        if (target == ProjectionTarget.CarPlay && selection.profile?.id in bmwClusterProfiles) {
+            val fps = SettingsStore.clusterFps
+            AdaptiveChoiceGroup(
+                title = stringResource(R.string.profile_bmw_cluster_rate),
+                hint = stringResource(R.string.profile_bmw_cluster_rate_hint),
+                options = SettingsStore.CLUSTER_FPS_OPTIONS.map { it to "$it" },
+                selected = fps, enabled = { !connected },
+                onSelect = {
+                    if (it != fps && !HyperCarRepo.hasCurrentSession) {
+                        SettingsStore.clusterFps = it
                         SettingsRevision.bump()
                     }
                 },

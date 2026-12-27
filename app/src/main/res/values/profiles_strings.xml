@@ -70,6 +70,8 @@
     <string name="profile_audi_mhi2q_notes">Experimental support for MHI2Q with luka-dev or kamgurgul patches. Uses the advertised port first, with fallback to 5000 and 7000.</string>
     <string name="profile_audi_mhi2q_rate">MHI2Q cluster map frame rate</string>
     <string name="profile_audi_mhi2q_rate_hint">For AMap in the custom UI. Limited by the receiver. The left roller zooms both maps together. Disconnect to change.</string>
+    <string name="profile_bmw_cluster_rate">Cluster map frame rate</string>
+    <string name="profile_bmw_cluster_rate_hint">Default 30 FPS. A lower receiver declaration still wins. Disconnect to change.</string>
     <string name="profile_audi_mib3_notes">Keeps the Bluetooth control connection open. Supports mDNS endpoint discovery and late 0x4301 messages.</string>
     <string name="profile_audi_mib3_pairing_hint">Select Apple CarPlay in MMI and confirm your phone. Accept the Bluetooth and Wi-Fi prompts, then wait for the head unit’s invitation.</string>
     <string name="profile_volkswagen_label">Volkswagen</string>

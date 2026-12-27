@@ -678,6 +678,7 @@ object HyperCarRepo {
     internal val mhi2qClusterFps: Int get() =
         if (sessionLive.get() && sessionProfile?.id == HeadUnitProfiles.AUDI_MHI2Q_ID)
             SettingsStore.mhi2qClusterFps else 0
+    internal val clusterFps: Int get() = SettingsStore.clusterFps
     internal val mhi2qZoomAttempt: Long get() =
         if (sessionLive.get() && sessionProfile?.id == HeadUnitProfiles.AUDI_MHI2Q_ID &&
             sessionCarSource == "car_ui") connectionAttemptId else 0L

@@ -70,6 +70,8 @@
     <string name="profile_audi_mhi2q_notes">适用于安装 luka-dev 或 kamgurgul 补丁的 MHI2Q，实车待验证。优先使用车机通告，未发现端口时依次尝试 5000、7000。</string>
     <string name="profile_audi_mhi2q_rate">MHI2Q 仪表地图帧率</string>
     <string name="profile_audi_mhi2q_rate_hint">自绘高德地图生效，受车机帧率限制。左滚轮同步缩放中控与仪表地图。断开连接后可调整。</string>
+    <string name="profile_bmw_cluster_rate">仪表地图帧率</string>
+    <string name="profile_bmw_cluster_rate_hint">默认 30 FPS。车机声明了更低上限时以车机为准。断开连接后可调整。</string>
     <string name="profile_audi_mib3_notes">保留蓝牙控制链路，支持通过 mDNS 发现端点和处理晚到的 0x4301。</string>
     <string name="profile_audi_mib3_pairing_hint">在 MMI 中选择 Apple CarPlay 并确认手机；接受蓝牙与 Wi-Fi 提示，等待车机完成邀请</string>
     <string name="profile_volkswagen_label">大众 Volkswagen</string>

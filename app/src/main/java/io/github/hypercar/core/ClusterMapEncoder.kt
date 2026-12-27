@@ -179,7 +179,7 @@ class ClusterMapEncoder private constructor(
 
         internal fun open(w: Int, h: Int, x: Int, y: Int, sw: Int, sh: Int, fps: Int, round: Long, cardGeneration: Long): ClusterMapEncoder? {
             val safe = DisplayRect(x, y, sw, sh)
-            if (round != ClusterMapVideoState.MAP_ROUND || fps !in 1..30 ||
+            if (round != ClusterMapVideoState.MAP_ROUND || fps !in 1..60 ||
                 clusterViewport(w, h, safe) == null || !available(w, h)) return null
             val source = currentMap()?.takeIf { it.generation == cardGeneration } ?: return null
             val card = if (source is CarWithMap) source.forEncoder() ?: return null else source
@@ -198,6 +198,7 @@ class ClusterMapEncoder private constructor(
     private val caster = SpikeCaster(
         width, height, fps = fps,
         bitrate = when {
+            fps >= 60 -> 4_000_000
             fps >= 20 -> 2_800_000
             fps > 5 -> 2_000_000
             else -> 1_200_000

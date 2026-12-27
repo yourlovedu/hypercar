@@ -131,6 +131,7 @@ object RustCoreBridge {
 
     fun clusterMapAvailable(w: Int, h: Int) = ClusterMapEncoder.available(w, h)
     fun mhi2qClusterFps() = io.github.hypercar.session.HyperCarRepo.mhi2qClusterFps
+    fun clusterFps() = io.github.hypercar.session.HyperCarRepo.clusterFps
     fun mhi2qZoomAttempt() = io.github.hypercar.session.HyperCarRepo.mhi2qZoomAttempt
     fun mhi2qZoom(direction: Int, attempt: Long, token: Long) =
         io.github.hypercar.carui.MapPreview.queueMhi2qZoom(direction, attempt, token)
