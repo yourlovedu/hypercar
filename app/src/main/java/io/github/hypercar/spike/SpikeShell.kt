@@ -294,7 +294,10 @@ object SpikeShell {
         val shell = service ?: return null
         return readMapPixels(plan) { memory ->
             shell.captureInstrumentMap(displayOwner, id, w, h, plan.areaWidth, plan.areaHeight,
-                plan.fillBackground, plan.left, plan.top, memory)
+                plan.fillBackground,
+                if (plan.fullSource) InstrumentMapCapture.FULL_SOURCE_CROP else plan.left,
+                if (plan.fullSource) InstrumentMapCapture.FULL_SOURCE_CROP else plan.top,
+                memory)
         }
     }
 
@@ -320,7 +323,10 @@ object SpikeShell {
         val bound = mapService()?.takeIf { it.asBinder() === expected } ?: return null
         val image = readMapPixels(plan) { memory ->
             bound.captureCarWithMap(processHost, source.wire(), plan.areaWidth, plan.areaHeight,
-                plan.fillBackground, plan.left, plan.top, memory).also { size ->
+                plan.fillBackground,
+                if (plan.fullSource) InstrumentMapCapture.FULL_SOURCE_CROP else plan.left,
+                if (plan.fullSource) InstrumentMapCapture.FULL_SOURCE_CROP else plan.top,
+                memory).also { size ->
                 if ((source.windowToken != null || source.amapWindowToken != null) &&
                     size?.isEmpty() == true && mapServiceBinder === expected) onWindowLost()
             }

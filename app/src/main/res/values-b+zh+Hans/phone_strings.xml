@@ -221,6 +221,11 @@
     <string name="phone_phone_streaming_capability">"手机推流能力  %1$s"</string>
     <string name="phone_max_fps">"最高 %1$s fps"</string>
     <string name="phone_no_frame_rate_limit_reported">"未声明帧率上限"</string>
+    <string name="phone_cluster_map_status">仪表地图</string>
+    <string name="phone_cluster_declared_fps">车机协商 %1$d fps</string>
+    <string name="phone_cluster_undeclared_fps">车机未声明帧率</string>
+    <string name="phone_cluster_layout_fill">铺满裁切</string>
+    <string name="phone_cluster_layout_full">完整显示</string>
     <string name="phone_hevc_negotiated">"已协商 HEVC"</string>
     <string name="phone_previously_negotiated_hevc">"曾协商 HEVC"</string>
     <string name="phone_last_connected_head_unit">"最近连接的车机"</string>

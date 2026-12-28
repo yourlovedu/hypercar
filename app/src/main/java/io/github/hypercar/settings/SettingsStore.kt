@@ -80,6 +80,19 @@ object SettingsStore {
     private const val KEY_WIDTH = "video_width"
     private const val KEY_HEIGHT = "video_height"
     private const val KEY_FPS = "video_fps"
+    private const val KEY_CLUSTER_FPS = "cluster_fps"
+    internal const val DEFAULT_CLUSTER_FPS = 30
+    internal val CLUSTER_FPS_OPTIONS = intArrayOf(5, 10, 15, 20, 25, 30, 60)
+    private const val KEY_CLUSTER_FULL_DISPLAY = "cluster_full_display"
+    private const val KEY_CLUSTER_OFFSET_X = "cluster_offset_x"
+    private const val KEY_CLUSTER_OFFSET_Y = "cluster_offset_y"
+    private const val KEY_CLUSTER_ZOOM = "cluster_zoom_percent"
+    internal const val CLUSTER_OFFSET_MIN = -200
+    internal const val CLUSTER_OFFSET_MAX = 200
+    internal const val CLUSTER_OFFSET_STEP = 10
+    internal const val CLUSTER_ZOOM_MIN = 50
+    internal const val CLUSTER_ZOOM_MAX = 200
+    internal const val CLUSTER_ZOOM_STEP = 5
     private const val KEY_KEEP_ALIVE_STATS = "keep_alive_stats"
     private const val KEY_DEBUG_LOG = "debug_log_enabled"
     private const val KEY_STABLE_DEVICE_ID = "stable_device_id"
@@ -187,6 +200,38 @@ object SettingsStore {
         set(value) {
             require(value == 15 || value == 30)
             p().edit().putInt("mhi2q_cluster_fps", value).apply()
+        }
+
+    var clusterFps: Int
+        get() = p().getInt(KEY_CLUSTER_FPS, DEFAULT_CLUSTER_FPS).takeIf { it in CLUSTER_FPS_OPTIONS } ?: DEFAULT_CLUSTER_FPS
+        set(value) {
+            require(value in CLUSTER_FPS_OPTIONS)
+            p().edit().putInt(KEY_CLUSTER_FPS, value).apply()
+        }
+
+    var clusterFullDisplay: Boolean
+        get() = p().getBoolean(KEY_CLUSTER_FULL_DISPLAY, false)
+        set(value) = p().edit().putBoolean(KEY_CLUSTER_FULL_DISPLAY, value).apply()
+
+    var clusterOffsetX: Int
+        get() = p().getInt(KEY_CLUSTER_OFFSET_X, 0).coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX)
+        set(value) {
+            require(value in CLUSTER_OFFSET_MIN..CLUSTER_OFFSET_MAX && value % CLUSTER_OFFSET_STEP == 0)
+            p().edit().putInt(KEY_CLUSTER_OFFSET_X, value).apply()
+        }
+
+    var clusterOffsetY: Int
+        get() = p().getInt(KEY_CLUSTER_OFFSET_Y, 0).coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX)
+        set(value) {
+            require(value in CLUSTER_OFFSET_MIN..CLUSTER_OFFSET_MAX && value % CLUSTER_OFFSET_STEP == 0)
+            p().edit().putInt(KEY_CLUSTER_OFFSET_Y, value).apply()
+        }
+
+    var clusterZoomPercent: Int
+        get() = p().getInt(KEY_CLUSTER_ZOOM, 100).coerceIn(CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX)
+        set(value) {
+            require(value in CLUSTER_ZOOM_MIN..CLUSTER_ZOOM_MAX && value % CLUSTER_ZOOM_STEP == 0)
+            p().edit().putInt(KEY_CLUSTER_ZOOM, value).apply()
         }
 
     var hcp3Trial: Hcp3Trial

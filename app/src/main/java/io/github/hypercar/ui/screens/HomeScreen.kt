@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.hypercar.core.ClusterMapStatus
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -179,6 +180,7 @@ fun HomeScreen(
                         onOpenShizuku = onOpenShizukuSettings,
                         degradedHint = degradedChipHint(snapshot, startup),
                     )
+                    ClusterMapStatusCard()
                     Spacer(modifier = Modifier.height(LocalFloatingNavBarClearance.current))
                 }
                 Column(
@@ -229,6 +231,7 @@ fun HomeScreen(
                     onOpenShizuku = onOpenShizukuSettings,
                     degradedHint = degradedChipHint(snapshot, startup),
                 )
+                ClusterMapStatusCard()
                 if (startup.manualReady) Checklist()
                 if (snapshot.link is io.github.hypercar.core.LinkState.Connected) {
                     ConnectionStageCard(snapshot.pipeline.takeIf { it.active }
@@ -239,6 +242,36 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(8.dp + LocalFloatingNavBarClearance.current))
             }
         }
+    }
+}
+
+@Composable
+private fun ClusterMapStatusCard() {
+    val status by ClusterMapStatus.snapshot.collectAsStateWithLifecycle()
+    val current = status ?: return
+    GlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
+    ) {
+        Text(stringResource(R.string.phone_cluster_map_status), color = TextPrimary,
+            style = MaterialTheme.typography.titleSmall)
+        Spacer(modifier = Modifier.height(6.dp))
+        val declared = current.declaredMaxFps?.let { stringResource(R.string.phone_cluster_declared_fps, it) }
+            ?: stringResource(R.string.phone_cluster_undeclared_fps)
+        val mode = if (current.fullDisplay) stringResource(R.string.phone_cluster_layout_full)
+            else stringResource(R.string.phone_cluster_layout_fill)
+        Text(
+            "设置 ${current.settingFps} fps · $declared · 编码 ${current.encoderFps} fps · 实时 ${"%.1f".format(current.liveFps)} fps",
+            color = TextSecondary, style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            "画布 ${current.canvasWidth}×${current.canvasHeight} · 可视区 ${current.view.x},${current.view.y} ${current.view.width}×${current.view.height} · 安全区 ${current.safe.x},${current.safe.y} ${current.safe.width}×${current.safe.height}",
+            color = TextSecondary, style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            "$mode · 裁切 (${current.cropLeft},${current.cropTop},${current.cropWidth},${current.cropHeight}) · 缩放 ${"%.2f".format(current.zoom)} · 偏移 ${current.offsetX.toInt()},${current.offsetY.toInt()}",
+            color = TextSecondary, style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 

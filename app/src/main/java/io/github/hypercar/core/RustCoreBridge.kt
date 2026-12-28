@@ -131,6 +131,7 @@ object RustCoreBridge {
 
     fun clusterMapAvailable(w: Int, h: Int) = ClusterMapEncoder.available(w, h)
     fun mhi2qClusterFps() = io.github.hypercar.session.HyperCarRepo.mhi2qClusterFps
+    fun clusterFps() = io.github.hypercar.session.HyperCarRepo.clusterFps
     fun mhi2qZoomAttempt() = io.github.hypercar.session.HyperCarRepo.mhi2qZoomAttempt
     fun mhi2qZoom(direction: Int, attempt: Long, token: Long) =
         io.github.hypercar.carui.MapPreview.queueMhi2qZoom(direction, attempt, token)
@@ -150,8 +151,9 @@ object RustCoreBridge {
         projectedNavigationRouteGeneration() == generation
     }
     fun releaseProjectedNavigationRouteWrite(stamp: Long) = io.github.hypercar.navigation.HudSourceWrites.release(stamp)
-    fun openClusterMap(w: Int, h: Int, x: Int, y: Int, sw: Int, sh: Int, fps: Int, round: Long, cardGeneration: Long): ClusterMapEncoder? =
-        ClusterMapEncoder.open(w, h, x, y, sw, sh, fps, round, cardGeneration)
+    fun openClusterMap(w: Int, h: Int, x: Int, y: Int, sw: Int, sh: Int, fps: Int, declaredMaxFps: Int,
+                       round: Long, cardGeneration: Long): ClusterMapEncoder? =
+        ClusterMapEncoder.open(w, h, x, y, sw, sh, fps, declaredMaxFps, round, cardGeneration)
 
     /** JNI factory belongs to the stable bridge, independent of delegated session listeners. */
     fun createCarWithTranscoder(inputHevc: Boolean, outputHevc: Boolean, width: Int, height: Int, targetWidth: Int, targetHeight: Int, fps: Int, csd: ByteArray, content: IntArray): CarWithHevcTranscoder =

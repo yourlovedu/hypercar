@@ -221,6 +221,11 @@
     <string name="phone_phone_streaming_capability">"Phone streaming capability: %1$s"</string>
     <string name="phone_max_fps">"Up to %1$s fps"</string>
     <string name="phone_no_frame_rate_limit_reported">"No frame rate limit reported"</string>
+    <string name="phone_cluster_map_status">Cluster map</string>
+    <string name="phone_cluster_declared_fps">head unit declared %1$d fps</string>
+    <string name="phone_cluster_undeclared_fps">head unit declared no fps</string>
+    <string name="phone_cluster_layout_fill">fill and crop</string>
+    <string name="phone_cluster_layout_full">full map</string>
     <string name="phone_hevc_negotiated">"HEVC negotiated"</string>
     <string name="phone_previously_negotiated_hevc">"Previously negotiated HEVC"</string>
     <string name="phone_last_connected_head_unit">"Last connected head unit"</string>

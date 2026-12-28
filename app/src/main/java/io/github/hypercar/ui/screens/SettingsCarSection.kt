@@ -435,6 +435,47 @@ internal fun AutoConnectSection(startup: io.github.hypercar.session.StartupReadi
 }
 
 
+@Composable
+private fun ClusterStepSetting(
+    title: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    step: Int,
+    label: (Int) -> String,
+    enabled: Boolean,
+    onChange: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, color = TextPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        TextButton(enabled = enabled && value > min, onClick = {
+            if (!HyperCarRepo.hasCurrentSession) {
+                onChange((value - step).coerceAtLeast(min))
+                SettingsRevision.bump()
+            }
+        }) { Text("−") }
+        Text(label(value), color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+        TextButton(enabled = enabled && value < max, onClick = {
+            if (!HyperCarRepo.hasCurrentSession) {
+                onChange((value + step).coerceAtMost(max))
+                SettingsRevision.bump()
+            }
+        }) { Text("+") }
+    }
+}
+
+private val bmwClusterProfiles = setOf(
+    HeadUnitProfiles.BMW_ID6.id,
+    HeadUnitProfiles.BMW_ID85.id,
+    HeadUnitProfiles.BMW_ID9.id,
+    HeadUnitProfiles.MOTORCYCLE_ID,
+    HeadUnitProfiles.WIRELESS_BOX_ID,
+)
+
 /** 「3 分钟前」这类相对时间；用于远程车型列表的更新时间提示。 */
 @Composable
 private fun agoText(atMillis: Long): String {
@@ -526,6 +567,65 @@ internal fun HeadUnitSection(target: ProjectionTarget, connected: Boolean, onOpe
                     }
                 },
             )
+        }
+        if (target == ProjectionTarget.CarPlay && selection.profile?.id in bmwClusterProfiles) {
+            val fps = SettingsStore.clusterFps
+            AdaptiveChoiceGroup(
+                title = stringResource(R.string.profile_bmw_cluster_rate),
+                hint = stringResource(R.string.profile_bmw_cluster_rate_hint),
+                options = SettingsStore.CLUSTER_FPS_OPTIONS.map { it to "$it" },
+                selected = fps, enabled = { !connected },
+                onSelect = {
+                    if (it != fps && !HyperCarRepo.hasCurrentSession) {
+                        SettingsStore.clusterFps = it
+                        SettingsRevision.bump()
+                    }
+                },
+            )
+            val full = SettingsStore.clusterFullDisplay
+            SwitchRow(
+                title = stringResource(R.string.profile_bmw_cluster_full),
+                subtitle = stringResource(R.string.profile_bmw_cluster_full_hint),
+                checked = full, enabled = !connected,
+                onCheckedChange = {
+                    if (it != full && !HyperCarRepo.hasCurrentSession) {
+                        SettingsStore.clusterFullDisplay = it
+                        SettingsRevision.bump()
+                    }
+                },
+            )
+            ClusterStepSetting(
+                title = stringResource(R.string.profile_bmw_cluster_offset_x),
+                value = SettingsStore.clusterOffsetX,
+                min = SettingsStore.CLUSTER_OFFSET_MIN,
+                max = SettingsStore.CLUSTER_OFFSET_MAX,
+                step = SettingsStore.CLUSTER_OFFSET_STEP,
+                label = { it.toString() },
+                enabled = !connected,
+                onChange = { SettingsStore.clusterOffsetX = it },
+            )
+            ClusterStepSetting(
+                title = stringResource(R.string.profile_bmw_cluster_offset_y),
+                value = SettingsStore.clusterOffsetY,
+                min = SettingsStore.CLUSTER_OFFSET_MIN,
+                max = SettingsStore.CLUSTER_OFFSET_MAX,
+                step = SettingsStore.CLUSTER_OFFSET_STEP,
+                label = { it.toString() },
+                enabled = !connected,
+                onChange = { SettingsStore.clusterOffsetY = it },
+            )
+            ClusterStepSetting(
+                title = stringResource(R.string.profile_bmw_cluster_zoom),
+                value = SettingsStore.clusterZoomPercent,
+                min = SettingsStore.CLUSTER_ZOOM_MIN,
+                max = SettingsStore.CLUSTER_ZOOM_MAX,
+                step = SettingsStore.CLUSTER_ZOOM_STEP,
+                label = { "$it%" },
+                enabled = !connected,
+                onChange = { SettingsStore.clusterZoomPercent = it },
+            )
+            Text(stringResource(R.string.profile_bmw_cluster_layout_hint), color = TextSecondary,
+                style = MaterialTheme.typography.bodySmall)
         }
         if (target == ProjectionTarget.CarPlay && selection.profile?.id == HeadUnitProfiles.AUDI_HCP3_ID) {
             val trial = SettingsStore.hcp3Trial

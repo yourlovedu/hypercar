@@ -32,8 +32,12 @@ internal object ShellInstrumentMap {
         provider: MapProvider = MapProvider.AMAP, bound: () -> Boolean,
     ): IntArray? {
         if (id <= 0 || source != null && (source.id != id || source.type != 5)) return null
-        val plan = InstrumentMapCapture.plan(width, height, areaWidth, areaHeight, fillBackground,
-            topForHeight = { cropTop }, leftForWidth = { cropLeft }) ?: return null
+        val plan = if (cropLeft == InstrumentMapCapture.FULL_SOURCE_CROP && cropTop == InstrumentMapCapture.FULL_SOURCE_CROP) {
+            InstrumentMapCapture.planFullSource(width, height, areaWidth, areaHeight)
+        } else {
+            InstrumentMapCapture.plan(width, height, areaWidth, areaHeight, fillBackground,
+                topForHeight = { cropTop }, leftForWidth = { cropLeft })
+        } ?: return null
         // A zero-length reply explicitly retires the requested CarLife+ window. A null
         // reply is just a missed frame (e.g. no pixels yet) and keeps the binding.
         val trackedWindow = source?.windowToken != null || source?.amapWindowToken != null

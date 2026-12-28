@@ -100,8 +100,10 @@ internal class ClusterMapLayout(val view: DisplayRect, val safe: DisplayRect) {
         else if (fullscreenGuidance && safe.width < view.width) minOf(spare.toFloat(), width / 4f) else 0f
 
     fun capture(width: Int, height: Int, fullscreenGuidance: Boolean,
-                routeActive: Boolean = fullscreenGuidance, ucarInset: Float = 0f): InstrumentMapCapture? =
-        InstrumentMapCapture.plan(width, height, view.width, view.height, fillBackground = true,
+                routeActive: Boolean = fullscreenGuidance, ucarInset: Float = 0f,
+                tune: ClusterMapTune = ClusterMapTune.DEFAULT): InstrumentMapCapture? =
+        if (tune.usesSourceFit) InstrumentMapCapture.planFullSource(width, height, view.width, view.height)
+        else InstrumentMapCapture.plan(width, height, view.width, view.height, fillBackground = true,
             topForHeight = { cropTop(height, it, routeActive) }) { cropWidth ->
             val spare = width - cropWidth
             // Clamp the capture rectangle, never the measured anchor.
@@ -110,14 +112,24 @@ internal class ClusterMapLayout(val view: DisplayRect, val safe: DisplayRect) {
             else ((width + panel) / 2f - cropWidth * centerX).roundToInt().coerceIn(0, spare)
         }
 
-    class Placement(val scale: Float, val offsetX: Float, val offsetY: Float, val zoom: Float) {
+    class Placement(
+        val scale: Float, val offsetX: Float, val offsetY: Float, val zoom: Float,
+        val letterbox: Boolean = false,
+    ) {
         // Legacy snapshots round the two crop edges independently. Include the
         // translation when fitting their actual pixels, so no edge is exposed.
-        fun canvasScale(view: DisplayRect, width: Int, height: Int): Float = maxOf(
-            maxOf(view.width * zoom, view.width + 2f * abs(offsetX)) / width,
-            maxOf(view.height * zoom, view.height + 2f * abs(offsetY)) / height,
-        )
+        fun canvasScale(view: DisplayRect, width: Int, height: Int): Float =
+            if (letterbox) scale
+            else maxOf(
+                maxOf(view.width * zoom, view.width + 2f * abs(offsetX)) / width,
+                maxOf(view.height * zoom, view.height + 2f * abs(offsetY)) / height,
+            )
     }
+
+    data class DrawWindow(
+        val x: Int, val y: Int, val width: Int, val height: Int,
+        val u0: Float, val v0: Float, val u1: Float, val v1: Float,
+    )
 
     // Geometry only, not a measurement of the icon. Use the actual bitmap and rounded
     // fallback rectangle that drawMap receives, including non-zero viewport origins.
@@ -139,7 +151,16 @@ internal class ClusterMapLayout(val view: DisplayRect, val safe: DisplayRect) {
      * extra uniform scale at composition, pinned vertically to the same source point. */
     fun placement(plan: InstrumentMapCapture, sourceWidth: Int, sourceHeight: Int,
                   fullscreenGuidance: Boolean, routeActive: Boolean, ucarInset: Float = 0f,
-                  carPlus: Boolean = false): Placement {
+                  carPlus: Boolean = false, tune: ClusterMapTune = ClusterMapTune.DEFAULT): Placement {
+        if (tune.usesSourceFit) {
+            val fit = if (tune.fullDisplay) {
+                minOf(view.width.toFloat() / plan.width, view.height.toFloat() / plan.height)
+            } else {
+                maxOf(view.width.toFloat() / plan.width, view.height.toFloat() / plan.height)
+            }
+            val zoom = tune.zoomPercent / 100f
+            return Placement(fit * zoom, tune.offsetX.toFloat(), tune.offsetY.toFloat(), zoom, letterbox = true)
+        }
         val base = maxOf(view.width.toFloat() / plan.width, view.height.toFloat() / plan.height)
         val panel = panelWidth(sourceWidth, sourceWidth - plan.width, fullscreenGuidance, ucarInset)
         val markerX = (sourceWidth + panel) / 2f - plan.left
@@ -167,5 +188,23 @@ internal class ClusterMapLayout(val view: DisplayRect, val safe: DisplayRect) {
         val markerY = sourceHeight * anchorY - plan.top
         val y = (plan.height / 2f - markerY.coerceIn(0f, plan.height.toFloat())) * (scale - base)
         return Placement(scale, x.coerceIn(-limit, limit), y, zoom)
+    }
+
+    fun drawWindow(plan: InstrumentMapCapture, placement: Placement): DrawWindow {
+        val drawW = plan.width * placement.scale
+        val drawH = plan.height * placement.scale
+        val destLeft = view.x + (view.width - drawW) / 2f + placement.offsetX
+        val destTop = view.y + (view.height - drawH) / 2f + placement.offsetY
+        val clipLeft = destLeft.coerceAtLeast(view.x.toFloat())
+        val clipTop = destTop.coerceAtLeast(view.y.toFloat())
+        val clipRight = (destLeft + drawW).coerceAtMost(view.right.toFloat())
+        val clipBottom = (destTop + drawH).coerceAtMost(view.bottom.toFloat())
+        val width = (clipRight - clipLeft).roundToInt().coerceAtLeast(1)
+        val height = (clipBottom - clipTop).roundToInt().coerceAtLeast(1)
+        val u0 = if (drawW <= 0f) 0f else ((clipLeft - destLeft) / drawW).coerceIn(0f, 1f)
+        val v0 = if (drawH <= 0f) 0f else ((clipTop - destTop) / drawH).coerceIn(0f, 1f)
+        val u1 = if (drawW <= 0f) 1f else ((clipRight - destLeft) / drawW).coerceIn(0f, 1f)
+        val v1 = if (drawH <= 0f) 1f else ((clipBottom - destTop) / drawH).coerceIn(0f, 1f)
+        return DrawWindow(clipLeft.roundToInt(), clipTop.roundToInt(), width, height, u0, v0, u1, v1)
     }
 }
