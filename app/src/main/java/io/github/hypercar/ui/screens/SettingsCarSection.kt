@@ -74,6 +74,66 @@ import io.github.hypercar.ui.theme.SurfaceInset
 import io.github.hypercar.ui.theme.TextPrimary
 import io.github.hypercar.ui.theme.TextSecondary
 
+@Composable
+private fun OverlayTuneSettings(
+    title: String,
+    x: Int, y: Int, scale: Int,
+    onX: (Int) -> Unit, onY: (Int) -> Unit, onScale: (Int) -> Unit,
+) {
+    Text(title, color = TextPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    ClusterStepSetting(
+        title = stringResource(R.string.profile_bmw_cluster_offset_x),
+        value = x, min = SettingsStore.CLUSTER_OVERLAY_X_MIN, max = SettingsStore.CLUSTER_OVERLAY_X_MAX,
+        step = SettingsStore.CLUSTER_OVERLAY_STEP, label = { it.toString() }, onChange = onX,
+    )
+    ClusterStepSetting(
+        title = stringResource(R.string.profile_bmw_cluster_offset_y),
+        value = y, min = SettingsStore.CLUSTER_OVERLAY_Y_MIN, max = SettingsStore.CLUSTER_OVERLAY_Y_MAX,
+        step = SettingsStore.CLUSTER_OVERLAY_STEP, label = { it.toString() }, onChange = onY,
+    )
+    ClusterStepSetting(
+        title = stringResource(R.string.profile_bmw_cluster_zoom),
+        value = scale, min = SettingsStore.CLUSTER_ZOOM_MIN, max = SettingsStore.CLUSTER_ZOOM_MAX,
+        step = SettingsStore.CLUSTER_ZOOM_STEP, label = { "$it%" }, onChange = onScale,
+    )
+}
+
+@Composable
+private fun ClusterStepSetting(
+    title: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    step: Int,
+    label: (Int) -> String,
+    onChange: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, color = TextPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        TextButton(enabled = value > min, onClick = {
+            onChange((value - step).coerceAtLeast(min))
+            SettingsRevision.bump()
+        }) { Text("−") }
+        Text(label(value), color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+        TextButton(enabled = value < max, onClick = {
+            onChange((value + step).coerceAtMost(max))
+            SettingsRevision.bump()
+        }) { Text("+") }
+    }
+}
+
+private val bmwClusterProfiles = setOf(
+    HeadUnitProfiles.BMW_ID6.id,
+    HeadUnitProfiles.BMW_ID85.id,
+    HeadUnitProfiles.BMW_ID9.id,
+    HeadUnitProfiles.MOTORCYCLE_ID,
+    HeadUnitProfiles.WIRELESS_BOX_ID,
+)
+
 /* ---------- 目标车机 ---------- */
 
 @Composable
@@ -496,6 +556,85 @@ internal fun HeadUnitSection(target: ProjectionTarget, connected: Boolean, onOpe
                 Text("›", color = if (connected) TextSecondary else ElectricCyan,
                     style = MaterialTheme.typography.titleLarge)
             }
+        }
+        if (target == ProjectionTarget.CarPlay && selection.profile?.id in bmwClusterProfiles) {
+            val fps = SettingsStore.clusterFps
+            AdaptiveChoiceGroup(
+                title = stringResource(R.string.profile_bmw_cluster_rate),
+                hint = stringResource(R.string.profile_bmw_cluster_rate_hint),
+                options = SettingsStore.CLUSTER_FPS_OPTIONS.map { it to "$it" },
+                selected = fps, enabled = { !connected },
+                onSelect = {
+                    if (it != fps && !HyperCarRepo.hasCurrentSession) {
+                        SettingsStore.clusterFps = it
+                        SettingsRevision.bump()
+                    }
+                },
+            )
+            val full = SettingsStore.clusterFullDisplay
+            SwitchRow(
+                title = stringResource(R.string.profile_bmw_cluster_full),
+                subtitle = stringResource(R.string.profile_bmw_cluster_full_hint),
+                checked = full, enabled = true,
+                onCheckedChange = {
+                    if (it != full) {
+                        SettingsStore.clusterFullDisplay = it
+                        SettingsRevision.bump()
+                    }
+                },
+            )
+            ClusterStepSetting(
+                title = stringResource(R.string.profile_bmw_cluster_offset_x),
+                value = SettingsStore.clusterOffsetX,
+                min = SettingsStore.CLUSTER_OFFSET_MIN,
+                max = SettingsStore.CLUSTER_OFFSET_MAX,
+                step = SettingsStore.CLUSTER_OFFSET_STEP,
+                label = { it.toString() },
+                onChange = { SettingsStore.clusterOffsetX = it },
+            )
+            ClusterStepSetting(
+                title = stringResource(R.string.profile_bmw_cluster_offset_y),
+                value = SettingsStore.clusterOffsetY,
+                min = SettingsStore.CLUSTER_OFFSET_MIN,
+                max = SettingsStore.CLUSTER_OFFSET_MAX,
+                step = SettingsStore.CLUSTER_OFFSET_STEP,
+                label = { it.toString() },
+                onChange = { SettingsStore.clusterOffsetY = it },
+            )
+            ClusterStepSetting(
+                title = stringResource(R.string.profile_bmw_cluster_zoom),
+                value = SettingsStore.clusterZoomPercent,
+                min = SettingsStore.CLUSTER_ZOOM_MIN,
+                max = SettingsStore.CLUSTER_ZOOM_MAX,
+                step = SettingsStore.CLUSTER_ZOOM_STEP,
+                label = { "$it%" },
+                onChange = { SettingsStore.clusterZoomPercent = it },
+            )
+            Text(stringResource(R.string.profile_bmw_cluster_layout_hint), color = TextSecondary,
+                style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.profile_bmw_cluster_overlay_hint), color = TextSecondary,
+                style = MaterialTheme.typography.bodySmall)
+            OverlayTuneSettings(
+                title = stringResource(R.string.profile_bmw_cluster_lanes),
+                x = SettingsStore.clusterLaneOffsetX, y = SettingsStore.clusterLaneOffsetY, scale = SettingsStore.clusterLaneScale,
+                onX = { SettingsStore.clusterLaneOffsetX = it },
+                onY = { SettingsStore.clusterLaneOffsetY = it },
+                onScale = { SettingsStore.clusterLaneScale = it },
+            )
+            OverlayTuneSettings(
+                title = stringResource(R.string.profile_bmw_cluster_turn),
+                x = SettingsStore.clusterTurnOffsetX, y = SettingsStore.clusterTurnOffsetY, scale = SettingsStore.clusterTurnScale,
+                onX = { SettingsStore.clusterTurnOffsetX = it },
+                onY = { SettingsStore.clusterTurnOffsetY = it },
+                onScale = { SettingsStore.clusterTurnScale = it },
+            )
+            OverlayTuneSettings(
+                title = stringResource(R.string.profile_bmw_cluster_trip),
+                x = SettingsStore.clusterTripOffsetX, y = SettingsStore.clusterTripOffsetY, scale = SettingsStore.clusterTripScale,
+                onX = { SettingsStore.clusterTripOffsetX = it },
+                onY = { SettingsStore.clusterTripOffsetY = it },
+                onScale = { SettingsStore.clusterTripScale = it },
+            )
         }
         if (target == ProjectionTarget.CarPlay && selection.profile?.id == HeadUnitProfiles.AUDI_MHI2Q_ID) {
             val fps = SettingsStore.mhi2qClusterFps

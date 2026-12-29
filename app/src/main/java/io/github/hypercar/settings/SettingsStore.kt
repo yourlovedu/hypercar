@@ -34,6 +34,19 @@ internal data class PairedReceiver(val mac: String, val protocolName: String, va
 object SettingsStore {
     const val DEFAULT_VIDEO_WIDTH = 1920
     const val DEFAULT_VIDEO_HEIGHT = 1080
+    internal const val DEFAULT_CLUSTER_FPS = 30
+    internal val CLUSTER_FPS_OPTIONS = listOf(5, 10, 15, 20, 25, 30, 60)
+    internal const val CLUSTER_OFFSET_MIN = -200
+    internal const val CLUSTER_OFFSET_MAX = 200
+    internal const val CLUSTER_OFFSET_STEP = 10
+    internal const val CLUSTER_ZOOM_MIN = 50
+    internal const val CLUSTER_ZOOM_MAX = 200
+    internal const val CLUSTER_ZOOM_STEP = 5
+    internal const val CLUSTER_OVERLAY_X_MIN = -800
+    internal const val CLUSTER_OVERLAY_X_MAX = 800
+    internal const val CLUSTER_OVERLAY_Y_MIN = -400
+    internal const val CLUSTER_OVERLAY_Y_MAX = 400
+    internal const val CLUSTER_OVERLAY_STEP = 10
 
 
     @Volatile
@@ -85,6 +98,20 @@ object SettingsStore {
     private const val KEY_WIDTH = "video_width"
     private const val KEY_HEIGHT = "video_height"
     private const val KEY_FPS = "video_fps"
+    private const val KEY_CLUSTER_FPS = "cluster_fps"
+    private const val KEY_CLUSTER_FULL_DISPLAY = "cluster_full_display"
+    private const val KEY_CLUSTER_OFFSET_X = "cluster_offset_x"
+    private const val KEY_CLUSTER_OFFSET_Y = "cluster_offset_y"
+    private const val KEY_CLUSTER_ZOOM = "cluster_zoom_percent"
+    private const val KEY_CLUSTER_LANE_X = "cluster_lane_x"
+    private const val KEY_CLUSTER_LANE_Y = "cluster_lane_y"
+    private const val KEY_CLUSTER_LANE_SCALE = "cluster_lane_scale"
+    private const val KEY_CLUSTER_TURN_X = "cluster_turn_x"
+    private const val KEY_CLUSTER_TURN_Y = "cluster_turn_y"
+    private const val KEY_CLUSTER_TURN_SCALE = "cluster_turn_scale"
+    private const val KEY_CLUSTER_TRIP_X = "cluster_trip_x"
+    private const val KEY_CLUSTER_TRIP_Y = "cluster_trip_y"
+    private const val KEY_CLUSTER_TRIP_SCALE = "cluster_trip_scale"
     private const val KEY_KEEP_ALIVE_STATS = "keep_alive_stats"
     private const val KEY_DEBUG_LOG = "debug_log_enabled"
     private const val KEY_STABLE_DEVICE_ID = "stable_device_id"
@@ -193,6 +220,76 @@ object SettingsStore {
             require(value == 15 || value == 30)
             p().edit().putInt("mhi2q_cluster_fps", value).apply()
         }
+
+    var clusterFps: Int
+        get() = p().getInt(KEY_CLUSTER_FPS, DEFAULT_CLUSTER_FPS).takeIf { it in CLUSTER_FPS_OPTIONS } ?: DEFAULT_CLUSTER_FPS
+        set(value) {
+            require(value in CLUSTER_FPS_OPTIONS)
+            p().edit().putInt(KEY_CLUSTER_FPS, value).apply()
+        }
+
+    var clusterFullDisplay: Boolean
+        get() = p().getBoolean(KEY_CLUSTER_FULL_DISPLAY, false)
+        set(value) = p().edit().putBoolean(KEY_CLUSTER_FULL_DISPLAY, value).apply()
+
+    var clusterOffsetX: Int
+        get() = p().getInt(KEY_CLUSTER_OFFSET_X, 0).coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX)
+        set(value) {
+            require(value in CLUSTER_OFFSET_MIN..CLUSTER_OFFSET_MAX && value % CLUSTER_OFFSET_STEP == 0)
+            p().edit().putInt(KEY_CLUSTER_OFFSET_X, value).apply()
+        }
+
+    var clusterOffsetY: Int
+        get() = p().getInt(KEY_CLUSTER_OFFSET_Y, 0).coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX)
+        set(value) {
+            require(value in CLUSTER_OFFSET_MIN..CLUSTER_OFFSET_MAX && value % CLUSTER_OFFSET_STEP == 0)
+            p().edit().putInt(KEY_CLUSTER_OFFSET_Y, value).apply()
+        }
+
+    var clusterZoomPercent: Int
+        get() = p().getInt(KEY_CLUSTER_ZOOM, 100).coerceIn(CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX)
+        set(value) {
+            require(value in CLUSTER_ZOOM_MIN..CLUSTER_ZOOM_MAX && value % CLUSTER_ZOOM_STEP == 0)
+            p().edit().putInt(KEY_CLUSTER_ZOOM, value).apply()
+        }
+
+    var clusterLaneOffsetX: Int
+        get() = overlayInt(KEY_CLUSTER_LANE_X, CLUSTER_OVERLAY_X_MIN, CLUSTER_OVERLAY_X_MAX)
+        set(value) = setOverlayInt(KEY_CLUSTER_LANE_X, value, CLUSTER_OVERLAY_X_MIN, CLUSTER_OVERLAY_X_MAX, CLUSTER_OVERLAY_STEP)
+    var clusterLaneOffsetY: Int
+        get() = overlayInt(KEY_CLUSTER_LANE_Y, CLUSTER_OVERLAY_Y_MIN, CLUSTER_OVERLAY_Y_MAX)
+        set(value) = setOverlayInt(KEY_CLUSTER_LANE_Y, value, CLUSTER_OVERLAY_Y_MIN, CLUSTER_OVERLAY_Y_MAX, CLUSTER_OVERLAY_STEP)
+    var clusterLaneScale: Int
+        get() = overlayInt(KEY_CLUSTER_LANE_SCALE, CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX, 100)
+        set(value) = setOverlayInt(KEY_CLUSTER_LANE_SCALE, value, CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX, CLUSTER_ZOOM_STEP)
+
+    var clusterTurnOffsetX: Int
+        get() = overlayInt(KEY_CLUSTER_TURN_X, CLUSTER_OVERLAY_X_MIN, CLUSTER_OVERLAY_X_MAX)
+        set(value) = setOverlayInt(KEY_CLUSTER_TURN_X, value, CLUSTER_OVERLAY_X_MIN, CLUSTER_OVERLAY_X_MAX, CLUSTER_OVERLAY_STEP)
+    var clusterTurnOffsetY: Int
+        get() = overlayInt(KEY_CLUSTER_TURN_Y, CLUSTER_OVERLAY_Y_MIN, CLUSTER_OVERLAY_Y_MAX)
+        set(value) = setOverlayInt(KEY_CLUSTER_TURN_Y, value, CLUSTER_OVERLAY_Y_MIN, CLUSTER_OVERLAY_Y_MAX, CLUSTER_OVERLAY_STEP)
+    var clusterTurnScale: Int
+        get() = overlayInt(KEY_CLUSTER_TURN_SCALE, CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX, 100)
+        set(value) = setOverlayInt(KEY_CLUSTER_TURN_SCALE, value, CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX, CLUSTER_ZOOM_STEP)
+
+    var clusterTripOffsetX: Int
+        get() = overlayInt(KEY_CLUSTER_TRIP_X, CLUSTER_OVERLAY_X_MIN, CLUSTER_OVERLAY_X_MAX)
+        set(value) = setOverlayInt(KEY_CLUSTER_TRIP_X, value, CLUSTER_OVERLAY_X_MIN, CLUSTER_OVERLAY_X_MAX, CLUSTER_OVERLAY_STEP)
+    var clusterTripOffsetY: Int
+        get() = overlayInt(KEY_CLUSTER_TRIP_Y, CLUSTER_OVERLAY_Y_MIN, CLUSTER_OVERLAY_Y_MAX)
+        set(value) = setOverlayInt(KEY_CLUSTER_TRIP_Y, value, CLUSTER_OVERLAY_Y_MIN, CLUSTER_OVERLAY_Y_MAX, CLUSTER_OVERLAY_STEP)
+    var clusterTripScale: Int
+        get() = overlayInt(KEY_CLUSTER_TRIP_SCALE, CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX, 100)
+        set(value) = setOverlayInt(KEY_CLUSTER_TRIP_SCALE, value, CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX, CLUSTER_ZOOM_STEP)
+
+    private fun overlayInt(key: String, min: Int, max: Int, default: Int = 0) =
+        p().getInt(key, default).coerceIn(min, max)
+
+    private fun setOverlayInt(key: String, value: Int, min: Int, max: Int, step: Int) {
+        require(value in min..max && value % step == 0)
+        p().edit().putInt(key, value).apply()
+    }
 
     var hcp3Trial: Hcp3Trial
         get() {

@@ -35,11 +35,22 @@ internal fun ClusterMapLayout.compassBounds(): DisplayRect? {
 }
 
 internal data class ClusterGuidanceKey(
-    val layout: ClusterMapLayout, val text: String, val eta: String?, val course: Int?, val night: Boolean?,
+    val layout: ClusterMapLayout,
+    val arrow: String,
+    val distance: String?,
+    val road: String,
+    val lanes: List<io.github.hypercar.navigation.NavigationLane>,
+    val trip: String?,
+    val course: Int?,
+    val night: Boolean?,
+    val tune: ClusterMapTune,
 ) {
     private fun geometryOrColorChanged(old: ClusterGuidanceKey?) =
-        old == null || layout.view != old.layout.view || layout.safe != old.layout.safe || night != old.night
-    fun bannerChanged(old: ClusterGuidanceKey?) = geometryOrColorChanged(old) || text != old?.text || eta != old?.eta
+        old == null || layout.view != old.layout.view || layout.safe != old.layout.safe || night != old.night || tune != old.tune
+    fun bannerChanged(old: ClusterGuidanceKey?) =
+        geometryOrColorChanged(old) || arrow != old?.arrow || distance != old?.distance || road != old?.road
+    fun lanesChanged(old: ClusterGuidanceKey?) = geometryOrColorChanged(old) || lanes != old?.lanes
+    fun tripChanged(old: ClusterGuidanceKey?) = geometryOrColorChanged(old) || trip != old?.trip
     fun compassChanged(old: ClusterGuidanceKey?) = geometryOrColorChanged(old) || course != old?.course
 }
 

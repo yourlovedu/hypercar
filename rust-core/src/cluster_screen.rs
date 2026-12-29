@@ -276,6 +276,12 @@ fn mhi2q_fps() -> i32 {
         .filter(|fps| matches!(fps, 15 | 30)).unwrap_or(0)
 }
 
+fn cluster_fps() -> i32 {
+    crate::TRANSCODER_BRIDGE.read().clone().and_then(|bridge| crate::with_env(|env|
+        env.call_method(bridge.as_obj(), "clusterFps", "()I", &[])?.i()))
+        .filter(|fps| matches!(fps, 5 | 10 | 15 | 20 | 25 | 30 | 60)).unwrap_or(30)
+}
+
 fn mhi2q_legacy_main(displays: &[Value]) -> bool {
     // A missing key is allowed for stock210. A malformed type or conflicting
     // UUID, extra screen, empty ID or duplicate ID remains a hard rejection.
@@ -300,8 +306,9 @@ fn mhi2q_legacy_main(displays: &[Value]) -> bool {
 }
 
 fn self_map_rate(uuid: &str, bmw: bool, peer_max: i32, mhi2q: i32) -> i32 {
-    let limit = if bmw || same_uuid(uuid, BMW_IC_UUID) ||
-        mhi2q == 30 { 30 } else { 15 };
+    let limit = if bmw || same_uuid(uuid, BMW_IC_UUID) {
+        cluster_fps()
+    } else if mhi2q == 30 { 30 } else { 15 };
     peer_max.clamp(1, limit)
 }
 
@@ -400,7 +407,7 @@ impl Display {
         let suggest_url = info.get("altScreenSuggestUIURLs").and_then(Value::as_array)
             .and_then(|urls| urls.iter().filter_map(Value::as_str).find(|url| map_url_options(url).is_some()))
             .map(str::to_owned);
-        let fps_limit = if same_uuid(&uuid, BMW_IC_UUID) { 5 } else { 2 };
+        let fps_limit = if same_uuid(&uuid, BMW_IC_UUID) { cluster_fps() } else { 2 };
         let declared_fps = airplay::display_max_fps(d).map(|fps| fps.clamp(1, 60) as i32);
         Ok(Self {
             uuid, width, height, safe: area.safe, background: area.background,
@@ -828,9 +835,9 @@ impl Encoder {
         let bridge = crate::TRANSCODER_BRIDGE.read().clone()?;
         let [x,y,w,h] = d.safe;
         crate::with_env(|env| env.with_local_frame(4,|env| {
-            let object = env.call_method(bridge.as_obj(),"openClusterMap","(IIIIIIIJJ)Lio/github/hypercar/core/ClusterMapEncoder;",
+            let object = env.call_method(bridge.as_obj(),"openClusterMap","(IIIIIIIIJJ)Lio/github/hypercar/core/ClusterMapEncoder;",
                 &[d.width.into(),d.height.into(),x.into(),y.into(),w.into(),h.into(),d.encoder_fps.into(),
-                    (round as i64).into(), (card as i64).into()])?.l()?;
+                    d.declared_max_fps.unwrap_or(-1).into(), (round as i64).into(), (card as i64).into()])?.l()?;
             if object.is_null() { return Ok(None); }
             let verify = env.call_method(&object, "needsCardVerification", "()Z", &[])?.z()?;
             Ok(Some(Self(env.new_global_ref(object)?, verify.then(|| Arc::new(tokio::sync::Semaphore::new(1))))))
@@ -1535,6 +1542,8 @@ impl Commands {
                     d.encoder_fps = self_map_rate(&d.uuid, d.bmw_instrument, peer_max, selected);
                     if selected > 0 {
                         crate::emit_log(&format!("MHI2Q: cluster requested={selected} peer={peer_max} fps={}", d.encoder_fps));
+                    } else if d.bmw_instrument || same_uuid(&d.uuid, BMW_IC_UUID) {
+                        crate::emit_log(&format!("CLUSTER: requested={} declared={} encoder={}", cluster_fps(), peer_max, d.encoder_fps));
                     }
                 }
             }
@@ -6140,7 +6149,7 @@ mod tests {
                 ])),
             ])]))]);
             displays = Offer::BmwInstrument.resolve(&info, &accepted_alt_screen()).unwrap();
-            assert_eq!((displays[0].width, displays[0].height, displays[0].encoder_fps), (96, 72, 5));
+            assert_eq!((displays[0].width, displays[0].height, displays[0].encoder_fps), (96, 72, 30));
             ingress.configure_views(&displays);
             let update = Value::dict(vec![("uuid", Value::str(BMW_IC_UUID)), ("viewAreaIndex", Value::int(1))]);
             assert_eq!(ingress.update_area(&update, Instant::now()), Some(true));
@@ -6187,7 +6196,7 @@ mod tests {
         } else if declared {
             |d: &Display, _, _| {
                 assert!(!DECLARED_OPENED.swap(true, Ordering::AcqRel), "showUI must retain the declared-canvas encoder");
-                assert_eq!((d.width, d.height, d.encoder_fps), (96, 72, 5));
+                assert_eq!((d.width, d.height, d.encoder_fps), (96, 72, 30));
                 assert_eq!(d.safe, [4, 2, 88, 64], "the probe must open with the current receiver view");
                 Some(ProbeMap { declared: true, ..Default::default() })
             }
@@ -7403,7 +7412,7 @@ mod tests {
         assert!(wait.until_live_frame());
         assert!(!wait.expired(start + Duration::from_millis(19999), lost));
         assert!(wait.expired(start + Duration::from_secs(20), lost));
-        for (id, limit, expected) in [(BMW_IC_UUID, 60, 5), (BMW_IC_UUID, 3, 3), (AUX, 60, 2)] {
+        for (id, limit, expected) in [(BMW_IC_UUID, 60, 30), (BMW_IC_UUID, 3, 3), (AUX, 60, 2)] {
             let mut panel = display(111, id);
             if let Value::Dict(fields) = &mut panel { fields.push((Value::str("maxFPS"), Value::int(limit))); }
             let info = Value::dict(vec![("displays", Value::array(vec![display(110, MAIN), panel]))]);
@@ -8176,7 +8185,7 @@ mod tests {
         let mut workers = Vec::new();
         let commands = Commands::with_source(&info, &accepted_alt_screen(), f.session.clone(), &mut workers,
             |_| true, |display, _, _| {
-                if AMAP { assert!(display.bmw_instrument && display.encoder_fps == 5); }
+                if AMAP { assert!(display.bmw_instrument && display.encoder_fps == 30); }
                 Some(WindowMap::<AMAP> {
                     gate: Arc::new(tokio::sync::Semaphore::new(1)), samples: AtomicUsize::new(0),
                 })
@@ -10582,7 +10591,7 @@ mod tests {
         let panel = |view, safe| declared(vec![display(110, MAIN), idc23_panel(1, BMW_IC_UUID, 1088, 480, view, safe)]);
         let strip = [534, 72, 8, 368];
         let ic = panel(full, strip).unwrap();
-        assert_eq!((ic.width, ic.height, ic.encoder_fps), (1088, 480, 5));
+        assert_eq!((ic.width, ic.height, ic.encoder_fps), (1088, 480, 30));
         assert_eq!(ic.background, full.map(|v| v as i32));
         assert_eq!(ic.safe, strip.map(|v| v as i32));
         assert!(panel([4, 2, 64, 48], [60, 34, 8, 16]).is_some());

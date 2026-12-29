@@ -32,6 +32,8 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
     private var clusterWindow = EGL14.EGL_NO_SURFACE
     private val clusterBanner = ClusterTexture(1, "banner", "bannerRect")
     private val clusterCompass = ClusterTexture(2, "compass", "compassRect")
+    private val clusterLanes = ClusterTexture(3, "lanes", "lanesRect")
+    private val clusterTrip = ClusterTexture(4, "trip", "tripRect")
     private val clusterVertices = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
     private val frameSignal = Object()
     @Volatile private var latestMapFrameSeq = 0L
@@ -523,6 +525,9 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
         clusterMapNight: Boolean,
         frameFloorNs: Long = Long.MIN_VALUE,
         probe: ClusterPixelProbe.Sample? = null,
+        lanes: ClusterOverlay? = null,
+        trip: ClusterOverlay? = null,
+        drawMap: Boolean = true,
     ): Boolean {
         if (!hasLiveMapFrame(frameFloorNs) || !output.isValid) return false
         val config = eglConfig ?: return false
@@ -533,6 +538,8 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
             }
             clusterBanner.reset()
             clusterCompass.reset()
+            clusterLanes.reset()
+            clusterTrip.reset()
             clusterSurfaceRef = output
             clusterWindow = EGL14.eglCreateWindowSurface(display, config, output, intArrayOf(EGL14.EGL_NONE), 0)
             if (clusterWindow == EGL14.EGL_NO_SURFACE) {
@@ -573,20 +580,31 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
                         uniform samplerExternalOES image;
                         uniform sampler2D banner;
                         uniform sampler2D compass;
+                        uniform sampler2D lanes;
+                        uniform sampler2D trip;
                         uniform vec4 bannerRect;
                         uniform vec4 compassRect;
+                        uniform vec4 lanesRect;
+                        uniform vec4 tripRect;
                         uniform float mapBrightness;
+                        uniform float overlayOnly;
+                        uniform float drawOverlays;
                         varying vec2 t;
-                        vec3 blendTile(vec3 base, sampler2D tile, vec4 bounds) {
+                        vec4 blendTile(vec4 base, sampler2D tile, vec4 bounds) {
                             vec2 d = (gl_FragCoord.xy - bounds.xy) * vec2(1., -1.);
                             if (d.x < 0. || d.y < 0. || d.x >= bounds.z || d.y >= bounds.w) return base;
                             vec4 pixel = texture2D(tile, d / bounds.zw);
-                            return pixel.rgb + base * (1. - pixel.a);
+                            return vec4(pixel.rgb + base.rgb * (1. - pixel.a), pixel.a + base.a * (1. - pixel.a));
                         }
                         void main() {
-                            vec3 map = texture2D(image, t).rgb * mapBrightness;
-                            map = blendTile(map, banner, bannerRect);
-                            gl_FragColor = vec4(blendTile(map, compass, compassRect), 1.0);
+                            vec4 color = overlayOnly > 0.5 ? vec4(0.0) : vec4(texture2D(image, t).rgb * mapBrightness, 1.0);
+                            if (drawOverlays > 0.5) {
+                                color = blendTile(color, banner, bannerRect);
+                                color = blendTile(color, lanes, lanesRect);
+                                color = blendTile(color, trip, tripRect);
+                                color = blendTile(color, compass, compassRect);
+                            }
+                            gl_FragColor = color;
                         }
                         """.trimIndent()
                     )
@@ -612,7 +630,11 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             // GL viewport origin is bottom-left; viewY is top-left based.
-            GLES20.glViewport(viewX, targetHeight - viewY - viewH, viewW, viewH)
+            if (drawMap && viewW > 0 && viewH > 0) {
+                GLES20.glViewport(viewX, targetHeight - viewY - viewH, viewW, viewH)
+            } else {
+                GLES20.glViewport(0, 0, targetWidth, targetHeight)
+            }
             // Note: SurfaceTexture UV has v=0 at bottom, v=1 at top.
             // cropV0/cropV1 are passed in top-down normalized coordinates [0..1] (0=top, 1=bottom),
             // so convert to OpenGL bottom-up: vBottom = 1 - cropV1, vTop = 1 - cropV0.
@@ -637,7 +659,9 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
             GLES20.glEnableVertexAttribArray(uv)
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(clusterProgram, "m"), 1, false, matrix, 0)
             if (!clusterBanner.bind(clusterProgram, banner, targetHeight, performance) ||
-                !clusterCompass.bind(clusterProgram, compass, targetHeight, performance)) return false
+                !clusterCompass.bind(clusterProgram, compass, targetHeight, performance) ||
+                !clusterLanes.bind(clusterProgram, lanes, targetHeight, performance) ||
+                !clusterTrip.bind(clusterProgram, trip, targetHeight, performance)) return false
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(clusterProgram, "image"), 0)
@@ -645,8 +669,31 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
                 if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return false
                 probe.readGpuSource(targetHeight, brightness)
             }
-            GLES20.glUniform1f(brightness, clusterMapBrightness(clusterMapNight))
+            val overlayOnly = GLES20.glGetUniformLocation(clusterProgram, "overlayOnly")
+            val drawOverlays = GLES20.glGetUniformLocation(clusterProgram, "drawOverlays")
+            GLES20.glUniform1f(overlayOnly, 0f)
+            GLES20.glUniform1f(drawOverlays, 0f)
+            GLES20.glUniform1f(brightness, if (drawMap) clusterMapBrightness(clusterMapNight) else 0f)
+            if (drawMap && viewW > 0 && viewH > 0) GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            // Overlay pass covers the full canvas so lanes and the turn card can sit beside the camera.
+            GLES20.glViewport(0, 0, targetWidth, targetHeight)
+            clusterVertices.clear()
+            clusterVertices.put(floatArrayOf(
+                -1f, -1f, 0f, 0f,
+                 1f, -1f, 1f, 0f,
+                -1f,  1f, 0f, 1f,
+                 1f,  1f, 1f, 1f,
+            ))
+            clusterVertices.position(0)
+            GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 16, clusterVertices)
+            clusterVertices.position(2)
+            GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 16, clusterVertices)
+            GLES20.glUniform1f(overlayOnly, 1f)
+            GLES20.glUniform1f(drawOverlays, 1f)
+            GLES20.glEnable(GLES20.GL_BLEND)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GLES20.glDisable(GLES20.GL_BLEND)
             if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return false
             probe?.readBeforeSwap(targetHeight)
             if (!EGLExt.eglPresentationTimeANDROID(display, clusterWindow, ptsUs * 1000L)) return false
@@ -665,6 +712,8 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
         clusterSurfaceRef = null
         clusterBanner.reset()
         clusterCompass.reset()
+        clusterLanes.reset()
+        clusterTrip.reset()
     }
 
     /** Stop drawing before the map display is rebound, while leaving its surface valid. */
@@ -689,6 +738,8 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
             if(context!=EGL14.EGL_NO_CONTEXT && window!=EGL14.EGL_NO_SURFACE && EGL14.eglMakeCurrent(display,window,window,context)){
                 clusterBanner.delete()
                 clusterCompass.delete()
+                clusterLanes.delete()
+                clusterTrip.delete()
                 if (clusterProgram != 0) GLES20.glDeleteProgram(clusterProgram)
                 if (overlayId != 0) GLES20.glDeleteTextures(1, intArrayOf(overlayId), 0)
                 if(program!=0)GLES20.glDeleteProgram(program)

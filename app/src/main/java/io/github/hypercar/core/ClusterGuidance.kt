@@ -8,6 +8,8 @@ import android.graphics.Path
 import android.text.TextPaint
 import android.text.TextUtils
 import io.github.hypercar.carui.DisplayRect
+import io.github.hypercar.navigation.NavigationLane
+import kotlin.math.roundToInt
 
 internal class ClusterOverlay(val bitmap: Bitmap, val bounds: DisplayRect, val revision: Long) {
     fun drawOn(canvas: Canvas) = canvas.drawBitmap(bitmap, bounds.x.toFloat(), bounds.y.toFloat(), null)
@@ -23,6 +25,10 @@ internal class ClusterGuidance : AutoCloseable {
     var banner: ClusterOverlay? = null
         private set
     var compass: ClusterOverlay? = null
+        private set
+    var lanes: ClusterOverlay? = null
+        private set
+    var trip: ClusterOverlay? = null
         private set
 
     private inline fun render(old: ClusterOverlay?, bounds: DisplayRect, draw: (Canvas) -> Unit): ClusterOverlay {
@@ -52,21 +58,68 @@ internal class ClusterGuidance : AutoCloseable {
         val layout = key.layout
         val panel = if (key.night == false) 0xEAF4F7F9.toInt() else 0xEA10232B.toInt()
         val label = if (key.night == false) 0xFF13242C.toInt() else Color.WHITE
-        if (key.bannerChanged(old)) {
-            banner = render(banner, checkNotNull(layout.bannerBounds())) { canvas ->
-                val safe = layout.safe
-                paint.color = panel
-                canvas.drawRect(safe.x.toFloat(), layout.bannerTop, safe.right.toFloat(), layout.bannerBottom, paint)
-                paint.color = label
-                val fit = layout.fitBanner(key.text, key.eta) { text, size ->
-                    paint.textSize = size
-                    paint.measureText(text)
+        if (key.lanesChanged(old)) {
+            lanes = key.lanes.takeIf { it.isNotEmpty() }?.let { items ->
+                val bounds = overlayBounds(layout.safe.x, layout.bannerTop.toInt(), layout.safe.width,
+                    layout.bannerHeight.roundToInt().coerceAtLeast(1), key.tune.lanes)
+                render(lanes, bounds) { canvas ->
+                    paint.color = panel
+                    canvas.drawRect(bounds.x.toFloat(), bounds.y.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat(), paint)
+                    val count = items.size.coerceAtLeast(1)
+                    val cell = bounds.width.toFloat() / count
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.textSize = (bounds.height * if (count > 6) 0.42f else 0.55f).coerceAtLeast(10f)
+                    val baseline = bounds.y + bounds.height * 0.5f - (paint.ascent() + paint.descent()) / 2
+                    items.forEachIndexed { index, lane ->
+                        paint.color = if (lane.recommended) 0xFF1F8A4C.toInt() else label
+                        paint.alpha = if (lane.recommended) 255 else 140
+                        canvas.drawText(laneSymbol(lane.foregroundDirection ?: lane.direction),
+                            bounds.x + cell * (index + 0.5f), baseline, paint)
+                    }
+                    paint.alpha = 255
+                    paint.textAlign = Paint.Align.LEFT
                 }
-                paint.textSize = fit.size
-                val baseline = layout.bannerTop + layout.bannerHeight * 0.5f - (paint.ascent() + paint.descent()) / 2
-                val text = TextUtils.ellipsize(key.text, paint, fit.labelWidth, TextUtils.TruncateAt.END)
-                canvas.drawText(text.toString(), safe.x + fit.padding, baseline, paint)
-                key.eta?.let { canvas.drawText(it, fit.etaX, baseline, paint) }
+            } ?: run {
+                lanes?.bitmap?.recycle()
+                null
+            }
+        }
+        if (key.bannerChanged(old)) {
+            val height = (layout.bannerHeight * 1.7f).roundToInt().coerceAtLeast(1)
+            val bounds = overlayBounds(layout.safe.x, layout.bannerTop.toInt(), layout.safe.width, height, key.tune.turn)
+            banner = render(banner, bounds) { canvas ->
+                paint.color = panel
+                canvas.drawRect(bounds.x.toFloat(), bounds.y.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat(), paint)
+                val padding = bounds.height * 0.08f
+                paint.color = label
+                paint.textSize = bounds.height * 0.38f
+                val first = listOfNotNull(key.arrow.takeIf { it.isNotEmpty() }, key.distance).joinToString("  ")
+                val firstBaseline = bounds.y + bounds.height * 0.38f - (paint.ascent() + paint.descent()) / 2
+                canvas.drawText(first, bounds.x + padding, firstBaseline, paint)
+                paint.textSize = bounds.height * 0.28f
+                val road = TextUtils.ellipsize(key.road, paint, bounds.width - padding * 2, TextUtils.TruncateAt.END)
+                val secondBaseline = bounds.y + bounds.height * 0.74f - (paint.ascent() + paint.descent()) / 2
+                canvas.drawText(road.toString(), bounds.x + padding, secondBaseline, paint)
+            }
+        }
+        if (key.tripChanged(old)) {
+            trip = key.trip?.let { text ->
+                val height = layout.bannerHeight.roundToInt().coerceAtLeast(1)
+                val top = layout.safe.bottom - height
+                val bounds = overlayBounds(layout.safe.x, top, layout.safe.width, height, key.tune.trip)
+                render(trip, bounds) { canvas ->
+                    paint.color = panel
+                    canvas.drawRect(bounds.x.toFloat(), bounds.y.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat(), paint)
+                    paint.color = label
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.textSize = bounds.height * 0.42f
+                    val baseline = bounds.y + bounds.height * 0.5f - (paint.ascent() + paint.descent()) / 2
+                    canvas.drawText(text, bounds.x + bounds.width / 2f, baseline, paint)
+                    paint.textAlign = Paint.Align.LEFT
+                }
+            } ?: run {
+                trip?.bitmap?.recycle()
+                null
             }
         }
         if (key.course == null) {
@@ -93,11 +146,31 @@ internal class ClusterGuidance : AutoCloseable {
         previous = key
     }
 
+    private fun overlayBounds(x: Int, y: Int, width: Int, height: Int, tune: ClusterOverlayTune): DisplayRect {
+        val scale = tune.scalePercent / 100f
+        return DisplayRect(
+            x + tune.offsetX,
+            y + tune.offsetY,
+            (width * scale).roundToInt().coerceAtLeast(1),
+            (height * scale).roundToInt().coerceAtLeast(1),
+        )
+    }
+
     override fun close() {
         banner?.bitmap?.recycle()
         compass?.bitmap?.recycle()
+        lanes?.bitmap?.recycle()
+        trip?.bitmap?.recycle()
         banner = null
         compass = null
+        lanes = null
+        trip = null
         previous = null
     }
+}
+
+private fun laneSymbol(action: Int): String = when (action) {
+    0 -> "↑"; 1 -> "↰"; 2 -> "↰↑"; 3 -> "↱"; 4 -> "↑↱"; 5 -> "↶"
+    6 -> "↰↱"; 7 -> "↰↑↱"; 8 -> "↷"; 9 -> "↑↶"; 10 -> "↑↷"; 11 -> "↰↶"; 12 -> "↱↷"
+    else -> "·"
 }

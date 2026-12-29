@@ -438,6 +438,32 @@ class ClusterMapLayoutTest {
         for (y in listOf(667f, 687f)) assertTrue(y > layout.compassY + layout.compassRadius)
     }
 
+    @Test fun sourceFitKeepsTheWholeMapAndLetsZoomedEdgesSlideOffTheCanvas() {
+        val full = ClusterMapTune(fullDisplay = true)
+        val plan = checkNotNull(layout.capture(1920, 900, fullscreenGuidance = false, tune = full))
+        assertTrue(plan.fullSource)
+        assertEquals(0, plan.left)
+        assertEquals(0, plan.top)
+        assertEquals(1920, plan.width)
+        assertEquals(900, plan.height)
+        val fit = layout.placement(plan, 1920, 900, false, false, tune = full)
+        assertTrue(fit.letterbox)
+        assertEquals(1f, fit.scale, 0.001f)
+        val shifted = ClusterMapTune(fullDisplay = true, offsetX = 200, zoomPercent = 150)
+        val shiftedPlan = checkNotNull(layout.capture(1920, 900, false, tune = shifted))
+        val shiftedFit = layout.placement(shiftedPlan, 1920, 900, false, false, tune = shifted)
+        val window = checkNotNull(layout.drawWindow(shiftedPlan, shiftedFit))
+        assertTrue(window.u0 > 0f || window.x > view.x)
+        assertTrue(window.u1 < 1f || window.x + window.width < view.right)
+        val gone = layout.placement(shiftedPlan, 1920, 900, false, false,
+            tune = ClusterMapTune(fullDisplay = true, offsetX = 2000, zoomPercent = 50))
+        assertNull(layout.drawWindow(shiftedPlan, gone))
+        val fillZoom = ClusterMapTune(zoomPercent = 120, offsetY = -40)
+        assertTrue(fillZoom.usesSourceFit)
+        val fillPlan = checkNotNull(layout.capture(2736, 800, true, tune = fillZoom))
+        assertTrue(fillPlan.fullSource)
+    }
+
     @Test fun ordinaryLayoutKeepsTheBottomBannerAndAllOverlaysStayInBounds() {
         val ordinary = ClusterMapLayout(view, view)
         assertEquals(view.bottom.toFloat(), ordinary.bannerBottom, 0.01f)
