@@ -450,6 +450,7 @@
     <string name="phone_select_carlife">"选择 CarLife+"</string>
     <string name="phone_authorization_refresh_hint">"从安装或授权页面返回后会自动重新检查。"</string>
     <string name="phone_hypercar_calls">"自绘车机通话（实验）"</string>
+    <string name="phone_cluster_settings">仪表盘</string>
     <string name="phone_instrument_map">"仪表地图"</string>
     <string name="phone_cluster_crop">仪表地图取图偏移</string>
     <string name="phone_cluster_card">首页卡片</string>

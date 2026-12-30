@@ -20,11 +20,13 @@ import io.github.hypercar.carui.CarReceiverUi
 import io.github.hypercar.iap2.WifiIap2Bridge
 import io.github.hypercar.navigation.AmapAutoNavigation
 import io.github.hypercar.navigation.AmapLinkNavigation
+import io.github.hypercar.navigation.AmapLinkProbe
+import io.github.hypercar.navigation.ClusterGuidanceInfo
 import io.github.hypercar.navigation.AmapNavigation
 import io.github.hypercar.navigation.BaiduNavigation
 import io.github.hypercar.navigation.CarWithNavigation
 import io.github.hypercar.navigation.NavigationCue
-import io.github.hypercar.navigation.clusterBannerText
+import io.github.hypercar.navigation.withDisplayInstruction
 import io.github.hypercar.session.HyperCarRepo
 import io.github.hypercar.settings.InstrumentCrop
 import io.github.hypercar.settings.SettingsStore
@@ -38,8 +40,8 @@ import java.time.format.DateTimeFormatter
 
 /** Dedicated type-111 AVC producer. Only verified native map displays supply pixels. */
 class ClusterMapEncoder private constructor(
-    private val width: Int, private val height: Int, initialSafe: DisplayRect, fps: Int,
-    card: MapInput,
+    private val width: Int, private val height: Int, initialSafe: DisplayRect, private val fps: Int,
+    card: MapInput, private val declaredMaxFps: Int,
 ) : AutoCloseable {
     private interface MapInput {
         val cropRegion: InstrumentCrop
@@ -61,6 +63,9 @@ class ClusterMapEncoder private constructor(
     private class SelfMap(private val binding: InstrumentMapSource.Binding) : MapInput {
         override val cropRegion = InstrumentCrop.select(binding.presentation == MapPresentation.FULLSCREEN)
         val phoneUCarDpi = binding.phoneUCarDpi
+        val displayId = binding.displayId
+        val fullscreen = binding.presentation == MapPresentation.FULLSCREEN
+        val provider = binding.provider
         val splitCard = binding.presentation == MapPresentation.CARD && CarUiCaster.splitDesktop
         override val generation get() = binding.generation
         override val width get() = binding.width
@@ -202,31 +207,37 @@ class ClusterMapEncoder private constructor(
             runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format) != null }.getOrDefault(false)
         }
 
-        internal fun open(w: Int, h: Int, x: Int, y: Int, sw: Int, sh: Int, fps: Int, round: Long, cardGeneration: Long): ClusterMapEncoder? {
+        internal fun open(w: Int, h: Int, x: Int, y: Int, sw: Int, sh: Int, fps: Int, declaredMaxFps: Int,
+                          round: Long, cardGeneration: Long): ClusterMapEncoder? {
             val safe = DisplayRect(x, y, sw, sh)
-            if (round != ClusterMapVideoState.MAP_ROUND || fps !in 1..30 ||
+            if (round != ClusterMapVideoState.MAP_ROUND || fps !in 1..60 ||
                 clusterViewport(w, h, safe) == null || !available(w, h)) return null
             val source = currentMap()?.takeIf { it.generation == cardGeneration } ?: return null
             val card = if (source is CarWithMap) source.forEncoder() ?: return null else source
-            val encoder = ClusterMapEncoder(w, h, safe, fps, card)
+            val encoder = ClusterMapEncoder(w, h, safe, fps, card, declaredMaxFps)
             return try {
                 encoder.caster.startEncoder()
+                encoder.startDiagnostics()
+                HyperCarRepo.log("CLUSTER: encoder ${w}x${h} safe=($x,$y,$sw,$sh) setting=${HyperCarRepo.clusterFps} " +
+                    "declared=${if (declaredMaxFps > 0) declaredMaxFps.toString() else "undeclared"} encoder=$fps")
                 encoder
             } catch (error: Exception) { encoder.close(); throw error }
         }
     }
 
     private data class Frame(val source: MapInput, val cue: NavigationCue?, val map: Bitmap, val placement: ClusterMapLayout.Placement,
-                             val crop: Rect?, val guidance: Long, val probe: ClusterPixelProbe.Sample?)
+                             val crop: Rect?, val guidance: Long, val probe: ClusterPixelProbe.Sample?, val planScale: Float)
     private val samples = ClusterMapSamples()
     private var lastSampleGuidance = 0L
+    private val bitrate = when {
+        fps >= 60 -> 4_000_000
+        fps >= 20 -> 2_800_000
+        fps > 5 -> 2_000_000
+        else -> 1_200_000
+    }
     private val caster = SpikeCaster(
         width, height, fps = fps,
-        bitrate = when {
-            fps >= 20 -> 2_800_000
-            fps > 5 -> 2_000_000
-            else -> 1_200_000
-        },
+        bitrate = bitrate,
         tag = "CLUSTER",
         independentOutput = { bytes, pts, _ -> samples.offer(bytes, pts) },
     )
@@ -243,6 +254,11 @@ class ClusterMapEncoder private constructor(
     private var lastGpuWidth = 0
     private var lastGpuHeight = 0
     private var lastGpuGuidance = -1L
+    private var lastGpuTune: ClusterMapTune? = null
+    private var encodedFrames = 0
+    private var liveWindowStart = 0L
+    private var liveFps = 0f
+    private var lastStatus: ClusterMapStatus.Snapshot? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     @Volatile private var card = card
     private var layout = ClusterMapLayout(requireNotNull(clusterViewport(width, height, initialSafe)), initialSafe)
@@ -369,7 +385,8 @@ class ClusterMapEncoder private constructor(
         val inset = if (calibrated)
             layout.carWithInset(source.width, source.height, region, projected.provider, projected.baiduMapDpi, guiding)
         else ucarInset(source, before.routeActive)
-        val plan = layout.capture(source.width, source.height, fullscreenGuidance, before.routeActive, inset, steps) ?: return null
+        val tune = ClusterMapTune.current()
+        val plan = layout.capture(source.width, source.height, fullscreenGuidance, before.routeActive, inset, steps, tune) ?: return null
         val traceAmap = source is CarWithMap && source.fastAmap
         val start = if (traceAmap) System.nanoTime() else 0L
         val native = source.snapshot(plan)
@@ -392,8 +409,10 @@ class ClusterMapEncoder private constructor(
             val probe = beginProbe(capture, sync)
             observeGrid(map, crop, lastCaptureLog != capture, probe)
             val placement = layout.placement(plan, source.width, source.height, fullscreenGuidance, before.routeActive, inset,
-                alignProjected = alignProjected, trimSteps = steps)
-            if (lastCaptureLog != capture) {
+                alignProjected = alignProjected, trimSteps = steps, tune = tune)
+            if (lastCaptureLog != capture || lastStatus?.fullDisplay != tune.fullDisplay ||
+                lastStatus?.offsetX != placement.offsetX || lastStatus?.offsetY != placement.offsetY ||
+                lastStatus?.zoom != placement.zoom) {
                 lastCaptureLog = capture
                 val alignment = if (alignProjected) {
                     val adjusted = layout.trimmedInset(source.width, source.width - plan.width, fullscreenGuidance, inset, steps)
@@ -404,11 +423,13 @@ class ClusterMapEncoder private constructor(
                 HyperCarRepo.log("CLUSTER: map sample card=${capture.card} area=${areaWidth}x$areaHeight " +
                     "sample=${map.width}x${map.height} nativeCrop=${capture.nativeCrop} " +
                     "source=${source.width}x${source.height} crop=(${plan.left},${plan.top},${plan.width},${plan.height}) " +
-                    "fallbackCrop=${crop?.toShortString() ?: "none"} zoom=${placement.zoom} ucarInset=$inset fullscreenGuidance=$fullscreenGuidance routeActive=${before.routeActive} " +
+                    "fallbackCrop=${crop?.toShortString() ?: "none"} zoom=${placement.zoom} offset=(${placement.offsetX},${placement.offsetY}) " +
+                    "fullDisplay=${tune.fullDisplay} ucarInset=$inset fullscreenGuidance=$fullscreenGuidance routeActive=${before.routeActive} " +
                     "overlayAllowed=${layout.showGuidanceOverlay} bannerTop=${layout.bannerTop.toInt()} bannerHeight=${layout.bannerHeight.toInt()} " +
                     "elapsed=${SystemClock.elapsedRealtime() - beganAt}ms region=$region trimPct=${steps / 2f}$alignment")
+                publishStatus(plan, placement, tune)
             }
-            return Frame(source, before.cue, map, placement, crop, before.revision, probe)
+            return Frame(source, before.cue, map, placement, crop, before.revision, probe, plan.scale)
         }
         map.recycle()
         return null
@@ -423,23 +444,53 @@ class ClusterMapEncoder private constructor(
         return bridge ?: CodecSurfaceBridge(outSurface, width, height, width, height).also { bridge = it }
     }
 
-    private fun prepareOverlay(cue: NavigationCue?, options: Int) {
+    private fun guidanceInfo(cue: NavigationCue?): ClusterGuidanceInfo? {
+        val source = card as? SelfMap
+        if (source?.provider == MapProvider.AMAP && HyperCarRepo.mapNavigationAllowed) {
+            val now = SystemClock.elapsedRealtime()
+            val held = AmapLinkNavigation.held
+            val info = held.snapshot(now, AmapNavigation.clusterRoute(now))
+            if (info != null) {
+                if (held.takeRefresh(now)) {
+                    HyperCarRepo.log("CLUSTER-NAV: stale ${held.describe(now)} refresh=${AmapLinkProbe.refresh(null, manual = false)}")
+                }
+                return info
+            }
+        }
+        if (cue == null) return null
         val resources = HyperCarRepo.applicationResources
-        if (!layout.showGuidanceOverlay || cue == null || resources == null) {
+        val fallback = if (resources != null) cue.withDisplayInstruction(StatusStrings(resources::getString)).instruction
+            else cue.instruction
+        return ClusterGuidanceInfo.fromCue(cue, fallback)
+    }
+
+    private fun prepareOverlay(cue: NavigationCue?, options: Int) {
+        val generation = ClusterRecovery.generation
+        if (generation != seenRecovery) {
+            seenRecovery = generation
+            overlays.close()
+            lastGpuSeq = -1L
+        }
+        val info = if (layout.showGuidanceOverlay) guidanceInfo(cue) else null
+        navigating = info != null
+        if (info == null) {
             overlays.update(null)
             return
         }
-        val eta = cue.estimatedArrivalEpochSeconds?.takeIf { it > 0 && options and SHOW_ETA != 0 }?.let {
-            runCatching { Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).format(etaFormat) }.getOrNull()
+        val trip = info.trip?.let { t ->
+            val eta = t.arrivalEpochSeconds?.takeIf { it > 0 }?.let {
+                runCatching { Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).format(etaFormat) }.getOrNull()
+            }
+            ClusterTripText(t.meters?.let(::clusterDistance), t.seconds?.takeIf { it >= 0 }?.let(::clusterDuration),
+                t.lights, eta?.let(::clusterArrival))
         }
-        val text = cue.clusterBannerText(StatusStrings(resources::getString))
         val compassDeg = if (options and COMPASS_USER != 0) {
             val fix = WifiIap2Bridge.vehicleLocation.value
             fix?.bearingDegrees?.takeIf {
                 System.nanoTime() / 1_000_000 - fix.receivedAtMillis in 0L until 10_000L
             }?.let { ((it.toInt() % 360 + 360) % 360) / 2 * 2 }
         } else null
-        overlays.update(ClusterGuidanceKey(layout, text, eta, compassDeg, uiNight))
+        overlays.update(ClusterGuidanceKey(layout, info.turn, info.lanes, trip, compassDeg, uiNight, ClusterMapTune.current()))
     }
 
     private fun renderSampleViaGpu(
@@ -452,7 +503,9 @@ class ClusterMapEncoder private constructor(
         val captureAt = System.nanoTime()
         val gpu = source.gpuBridge() ?: return null
         val floor = source.frameFloorNs
-        performance.capture(System.nanoTime() - captureAt, viaGpu = true)
+        val capturedNs = System.nanoTime() - captureAt
+        performance.capture(capturedNs, viaGpu = true)
+        diag.add(ClusterFrameMeter.CAPTURE, capturedNs)
         val outSurface = caster.encoderSurface?.takeIf { it.isValid } ?: return null
         var composeAt = System.nanoTime()
         var prepNs = 0L
@@ -465,10 +518,12 @@ class ClusterMapEncoder private constructor(
         if (boundGpuBridge !== gpu) {
             boundGpuBridge?.detachClusterSurface(outSurface)
             boundGpuBridge = gpu
+            gpu.forwardStats.take()
             lastGpuSeq = -1L
         }
         var currentObs = before
         prepareOverlay(currentObs.cue, options)
+        val tuneNow = ClusterMapTune.current()
         if (!sync && lastGpuSeq >= 0L &&
             lastCaptureLog?.cropSteps == SettingsStore.instrumentCrop(source.cropRegion) &&
             gpu.mapFrameSeq() == lastGpuSeq &&
@@ -476,7 +531,8 @@ class ClusterMapEncoder private constructor(
             source.generation == lastGpuCardGen &&
             layout === lastGpuLayout && mapNight == lastGpuNight &&
             source.width == lastGpuWidth && source.height == lastGpuHeight &&
-            currentObs.revision == lastGpuGuidance
+            currentObs.revision == lastGpuGuidance &&
+            tuneNow == lastGpuTune
         ) {
             // Keep intentional waits out of capture and composition latency.
             val waitAt = System.nanoTime()
@@ -484,6 +540,8 @@ class ClusterMapEncoder private constructor(
             gpu.awaitNextMapFrame(lastGpuSeq, 450L)
             composeAt = System.nanoTime()
             performance.mapWait(composeAt - waitAt)
+            diag.add(ClusterFrameMeter.WAIT, composeAt - waitAt)
+            if (gpu.mapFrameSeq() == lastGpuSeq) diag.repeats++
             currentObs = mapSample(source) ?: return null
             performance.source(source.generation, currentObs.sceneRevision)
             if (!gpu.hasLiveMapFrame(source.frameFloorNs)) return null
@@ -493,34 +551,38 @@ class ClusterMapEncoder private constructor(
         val steps = SettingsStore.instrumentCrop(source.cropRegion)
         val fullscreenGuidance = source.hasGuidancePanel && currentObs.routeActive
         val inset = ucarInset(source, currentObs.routeActive)
-        val plan = layout.capture(source.width, source.height, fullscreenGuidance, currentObs.routeActive, inset, steps) ?: return null
+        val tune = ClusterMapTune.current()
+        val plan = layout.capture(source.width, source.height, fullscreenGuidance, currentObs.routeActive, inset, steps, tune) ?: return null
         val placement = layout.placement(plan, source.width, source.height, fullscreenGuidance, currentObs.routeActive, inset,
-            trimSteps = steps)
+            trimSteps = steps, tune = tune)
+        val window = if (tune.usesSourceFit) layout.drawWindow(plan, placement) else null
         val scale = placement.scale
         val visW = bounds.width / scale
         val visH = bounds.height / scale
         val visLeft = plan.left + (plan.width - visW) * 0.5f - placement.offsetX / scale
         val visTop = plan.top + (plan.height - visH) * 0.5f - placement.offsetY / scale
-        val u0 = (visLeft / source.width).coerceIn(0f, 1f)
-        val u1 = ((visLeft + visW) / source.width).coerceIn(0f, 1f)
-        val v0 = (visTop / source.height).coerceIn(0f, 1f)
-        val v1 = ((visTop + visH) / source.height).coerceIn(0f, 1f)
+        val u0 = window?.u0 ?: (visLeft / source.width).coerceIn(0f, 1f)
+        val u1 = window?.u1 ?: ((visLeft + visW) / source.width).coerceIn(0f, 1f)
+        val v0 = window?.v0 ?: (visTop / source.height).coerceIn(0f, 1f)
+        val v1 = window?.v1 ?: ((visTop + visH) / source.height).coerceIn(0f, 1f)
         val frameSeq = gpu.mapFrameSeq()
+        if (lastGpuSeq >= 0L && frameSeq - lastGpuSeq > 1) diag.skipped += frameSeq - lastGpuSeq - 1
         val capture = CaptureLog(source.generation, bounds, layout.safe, plan.width, plan.height,
             nativeCrop = true, cropLeft = plan.left, cropTop = plan.top, scene = currentObs.sceneRevision, gpu = true, cropSteps = steps)
         val probe = beginProbe(capture, sync)
         if (sync) caster.requestSyncFrame()
         val pts = System.nanoTime() / 1000
         samples.begin(pts)
+        gpu.clusterLockWait(System.nanoTime())
         val drawn = gpu.renderClusterFrame(
             output = outSurface,
             ptsUs = pts,
             targetWidth = width,
             targetHeight = height,
-            viewX = bounds.x,
-            viewY = bounds.y,
-            viewW = bounds.width,
-            viewH = bounds.height,
+            viewX = window?.x ?: bounds.x,
+            viewY = window?.y ?: bounds.y,
+            viewW = window?.width ?: if (tune.usesSourceFit) 0 else bounds.width,
+            viewH = window?.height ?: if (tune.usesSourceFit) 0 else bounds.height,
             cropU0 = u0,
             cropV0 = v0,
             cropU1 = u1,
@@ -531,8 +593,13 @@ class ClusterMapEncoder private constructor(
             clusterMapNight = mapNight,
             frameFloorNs = source.frameFloorNs,
             probe = probe,
+            lanes = overlays.lanes,
+            trip = overlays.trip,
+            drawMap = !tune.usesSourceFit || window != null,
         )
-        performance.compose(prepNs + (System.nanoTime() - composeAt))
+        val composedNs = prepNs + (System.nanoTime() - composeAt)
+        performance.compose(composedNs)
+        diag.add(ClusterFrameMeter.COMPOSE, composedNs)
         if (!drawn) {
             samples.clear()
             gpu.detachClusterSurface(outSurface)
@@ -542,7 +609,7 @@ class ClusterMapEncoder private constructor(
         }
         val bytes = awaitEncoded(timeout) ?: return null
         if (source is SelfMap && (!source.verifyGpuTask() || floor != source.frameFloorNs)) return null
-        if (!source.verifySample() || mapSample(source)?.revision != currentObs.revision) return null
+        if (!source.verifySample() || mapSample(source)?.revision != currentObs.revision) { diag.dropped++; return null }
         lastSampleGuidance = currentObs.revision
         lastGpuSeq = frameSeq
         lastGpuOverlayVersion = overlays.revision
@@ -552,14 +619,19 @@ class ClusterMapEncoder private constructor(
         lastGpuWidth = source.width
         lastGpuHeight = source.height
         lastGpuGuidance = currentObs.revision
+        lastGpuTune = tune
         gpuFrames++
-        if (lastCaptureLog != capture) {
+        if (lastCaptureLog != capture || lastStatus?.fullDisplay != tune.fullDisplay ||
+            lastStatus?.offsetX != placement.offsetX || lastStatus?.offsetY != placement.offsetY ||
+            lastStatus?.zoom != placement.zoom) {
             lastCaptureLog = capture
             HyperCarRepo.log("CLUSTER: gpu zero-copy card=${capture.card} area=${bounds.width}x${bounds.height} " +
                 "source=${source.width}x${source.height} crop=(${plan.left},${plan.top},${plan.width},${plan.height}) " +
-                "visible=($visLeft,$visTop,$visW,$visH) zoom=${placement.zoom} ucarInset=$inset safe=${layout.safe} " +
+                "visible=($visLeft,$visTop,$visW,$visH) zoom=${placement.zoom} offset=(${placement.offsetX},${placement.offsetY}) " +
+                "fullDisplay=${tune.fullDisplay} ucarInset=$inset safe=${layout.safe} " +
                 "fullscreenGuidance=$fullscreenGuidance routeActive=${currentObs.routeActive} overlayAllowed=${layout.showGuidanceOverlay} " +
                 "region=${source.cropRegion} trimPct=${steps / 2f}")
+            publishStatus(plan, placement, tune)
         }
         logProbe(probe, source, currentObs.revision, bytes.size)
         return bytes
@@ -585,7 +657,9 @@ class ClusterMapEncoder private constructor(
         val mapWidth = frame.crop?.width() ?: map.width
         val mapHeight = frame.crop?.height() ?: map.height
         val placement = frame.placement
-        val scale = placement.canvasScale(layout.view, mapWidth, mapHeight)
+        val scale = if (placement.letterbox && frame.planScale > 0f) {
+            placement.scale / frame.planScale
+        } else placement.canvasScale(layout.view, mapWidth, mapHeight)
         val centerX = bounds.centerX() + placement.offsetX
         val centerY = bounds.centerY() + placement.offsetY
         val halfWidth = mapWidth * scale / 2f
@@ -607,7 +681,9 @@ class ClusterMapEncoder private constructor(
         if (mapNight) canvas.drawARGB(clusterMapShade(mapNight), 0, 0, 0)
         canvas.restoreToCount(mapClip)
         prepareOverlay(frame.cue, options)
+        overlays.lanes?.drawOn(canvas)
         overlays.banner?.drawOn(canvas)
+        overlays.trip?.drawOn(canvas)
         overlays.compass?.drawOn(canvas)
     }
 
@@ -630,14 +706,142 @@ class ClusterMapEncoder private constructor(
     private fun awaitEncoded(timeout: Long): ByteArray? {
         val start = System.nanoTime()
         val bytes = samples.await(timeout)
-        performance.codec(System.nanoTime() - start)
-        if (bytes == null) codecTimeouts++
+        val codecNs = System.nanoTime() - start
+        performance.codec(codecNs)
+        diag.add(ClusterFrameMeter.CODEC, codecNs)
+        if (bytes == null) { codecTimeouts++; diag.timeouts++ } else { diag.encoded++; noteEncodedFrame() }
         return bytes
+    }
+
+    private fun noteEncodedFrame() {
+        encodedFrames++
+        val now = SystemClock.elapsedRealtime()
+        if (liveWindowStart == 0L) liveWindowStart = now
+        val elapsed = now - liveWindowStart
+        if (elapsed >= 1000L) {
+            liveFps = encodedFrames * 1000f / elapsed
+            encodedFrames = 0
+            liveWindowStart = now
+            val timings = performance.takeLiveTimings()
+            lastStatus?.let {
+                ClusterMapStatus.publish(it.copy(
+                    liveFps = liveFps,
+                    mapWait = ClusterMapStatus.Timing(timings.mapWait.avgMs, timings.mapWait.maxMs),
+                    compose = ClusterMapStatus.Timing(timings.compose.avgMs, timings.compose.maxMs),
+                    codec = ClusterMapStatus.Timing(timings.codec.avgMs, timings.codec.maxMs),
+                    capture = ClusterMapStatus.Timing(timings.capture.avgMs, timings.capture.maxMs),
+                ).also { next -> lastStatus = next })
+            }
+        }
+    }
+
+    private var seenRecovery = ClusterRecovery.generation
+    @Volatile private var navigating = false
+    private val diag = ClusterFrameMeter()
+    @Volatile private var diagTimer: java.util.concurrent.ScheduledExecutorService? = null
+
+    private fun startDiagnostics() {
+        ClusterDiagnostics.begin(HyperCarRepo.clusterSession)
+        val context = HyperCarRepo.clusterContext
+        val pkg = (card as? SelfMap)?.provider?.packageName ?: MapProvider.AMAP.packageName
+        val version = runCatching { context?.packageManager?.getPackageInfo(pkg, 0)?.versionName }.getOrNull() ?: "unknown"
+        val fixed = "encoder=${caster.encoderName} bitrate=$bitrate map=$pkg@$version"
+        var previous = ClusterRecovery.nativeStats()
+        var windowAt = System.nanoTime()
+        var ticks = 0
+        val timer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor {
+            Thread(it, "cluster-diag").apply { isDaemon = true }
+        }
+        diagTimer = timer
+        timer.scheduleWithFixedDelay({
+            runCatching {
+                val now = System.nanoTime()
+                val elapsedMs = (now - windowAt) / 1e6f
+                windowAt = now
+                val native = ClusterRecovery.nativeStats()
+                val delta = LongArray(4) { (native[it] - previous[it]).coerceAtLeast(0) }
+                previous = native
+                val m = diag.take()
+                val gpu = boundGpuBridge
+                val fwd = gpu?.forwardStats?.take()
+                if (m.busyMs <= 0f && m.encoded == 0) return@runCatching
+                val frames = m.encoded.coerceAtLeast(1)
+                fun rate(n: Long) = n * 1000f / elapsedMs.coerceAtLeast(1f)
+                val sendMs = delta[1] / 1000f
+                val paceMs = delta[2] / 1000f
+                val gapMs = (elapsedMs - m.busyMs - sendMs - paceMs).coerceAtLeast(0f)
+                val source = card as? SelfMap
+                val fix = WifiIap2Bridge.vehicleLocation.value
+                val speed = fix?.takeIf { System.nanoTime() / 1_000_000 - it.receivedAtMillis in 0L until 10_000L }
+                    ?.speedMetersPerSecond
+                val power = context?.getSystemService(android.os.PowerManager::class.java)
+                val hz = source?.let {
+                    context?.getSystemService(android.hardware.display.DisplayManager::class.java)
+                        ?.getDisplay(it.displayId)?.refreshRate
+                }
+                val report = ClusterDiagnostics.add(ClusterFrameStats(
+                    targetFps = fps,
+                    sourceFps = fwd?.let { rate(it.source.toLong()) },
+                    forwardFps = fwd?.let { rate(it.forwarded.toLong()) },
+                    encodedFps = rate(m.encoded.toLong()),
+                    sentFps = rate(delta[0]),
+                    feedbackFps = native[4].takeIf { it >= 0 }?.let { it / 100f },
+                    medianMs = fwd?.medianMs ?: 0,
+                    maxMs = fwd?.maxMs ?: 0,
+                    skipped = diag.skipped + diag.merged(fwd?.merged ?: 0),
+                    waitMs = m.waitMs / frames, captureMs = m.captureMs / frames,
+                    composeMs = m.composeMs / frames, codecMs = m.codecMs / frames,
+                    sendMs = sendMs / frames, paceMs = paceMs / frames, gapMs = gapMs / frames,
+                    queueMs = fwd?.queueMs ?: 0f, swapMs = fwd?.swapMs ?: 0f, lockMs = fwd?.lockMs ?: 0f,
+                    timeouts = diag.timeouts, dropped = diag.dropped + diag.nativeDrops(delta[3]),
+                    fallbacks = diag.fallbacks, repeats = diag.repeats,
+                    fullscreen = source?.fullscreen ?: false,
+                    navigating = navigating,
+                    moving = speed?.let { it >= 1.0 }
+                        ?: if (source?.provider == MapProvider.AMAP) AmapLinkNavigation.held.moving(SystemClock.elapsedRealtime()) else null,
+                    dragging = ClusterDiagnostics.dragging(),
+                    refreshHz = hz,
+                    thermal = power?.currentThermalStatus,
+                    powerSave = power?.isPowerSaveMode,
+                ))
+                ticks++
+                if (ticks % 5 == 0) HyperCarRepo.log("${ClusterDiagnostics.logLine(report)} $fixed")
+            }
+        }, 1000, 1000, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    private fun publishStatus(plan: InstrumentMapCapture, placement: ClusterMapLayout.Placement, tune: ClusterMapTune) {
+        val next = ClusterMapStatus.Snapshot(
+            settingFps = HyperCarRepo.clusterFps,
+            declaredMaxFps = declaredMaxFps.takeIf { it > 0 },
+            encoderFps = fps,
+            liveFps = liveFps,
+            canvasWidth = width,
+            canvasHeight = height,
+            view = layout.view,
+            safe = layout.safe,
+            cropLeft = plan.left,
+            cropTop = plan.top,
+            cropWidth = plan.width,
+            cropHeight = plan.height,
+            zoom = placement.zoom,
+            offsetX = placement.offsetX,
+            offsetY = placement.offsetY,
+            fullDisplay = tune.fullDisplay,
+            mapWait = lastStatus?.mapWait ?: ClusterMapStatus.Timing(0, 0),
+            compose = lastStatus?.compose ?: ClusterMapStatus.Timing(0, 0),
+            codec = lastStatus?.codec ?: ClusterMapStatus.Timing(0, 0),
+            capture = lastStatus?.capture ?: ClusterMapStatus.Timing(0, 0),
+        )
+        lastStatus = next
+        ClusterMapStatus.publish(next)
     }
 
     private fun renderSample(sync: Boolean, options: Int, timeout: Long): ByteArray? {
         performance.begin(SystemClock.elapsedRealtime())
+        val sampleAt = System.nanoTime()
         val bytes = sampleMap(sync, options, timeout)
+        diag.add(ClusterFrameMeter.BUSY, System.nanoTime() - sampleAt)
         val now = SystemClock.elapsedRealtime()
         performance.finish(now, bytes != null)?.let { report ->
             val gpu = boundGpuBridge != null
@@ -668,7 +872,10 @@ class ClusterMapEncoder private constructor(
     private fun sampleCanvas(sync: Boolean, options: Int, timeout: Long): ByteArray? {
         val captureAt = System.nanoTime()
         val next = snapshot(sync)
-        performance.capture(System.nanoTime() - captureAt)
+        val capturedNs = System.nanoTime() - captureAt
+        performance.capture(capturedNs)
+        diag.add(ClusterFrameMeter.CAPTURE, capturedNs)
+        diag.fallbacks++
         if (next == null) {
             captureMisses++
             pixels.reset()
@@ -680,16 +887,22 @@ class ClusterMapEncoder private constructor(
             if (!paintFrame(next, options)) return null
         } finally {
             next.map.recycle()
-            performance.compose(System.nanoTime() - composeAt)
+            val composedNs = System.nanoTime() - composeAt
+            performance.compose(composedNs)
+            diag.add(ClusterFrameMeter.COMPOSE, composedNs)
         }
         val bytes = awaitEncoded(timeout) ?: return null
-        if (!next.source.verifySample() || mapSample(next.source)?.revision != next.guidance) return null
+        if (!next.source.verifySample() || mapSample(next.source)?.revision != next.guidance) { diag.dropped++; return null }
         logProbe(next.probe, next.source, next.guidance, bytes.size)
         lastSampleGuidance = next.guidance
         return bytes
     }
 
     override fun close() {
+        ClusterMapStatus.clear()
+        diagTimer?.shutdownNow()
+        diagTimer = null
+        ClusterDiagnostics.report.value?.let { HyperCarRepo.log(ClusterDiagnostics.scenarioLine(it)) }
         val outSurface = caster.encoderSurface
         if (outSurface != null) {
             boundGpuBridge?.detachClusterSurface(outSurface)

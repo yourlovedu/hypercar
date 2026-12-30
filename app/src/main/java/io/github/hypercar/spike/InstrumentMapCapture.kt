@@ -11,6 +11,7 @@ internal class InstrumentMapCapture private constructor(
     val left: Int, val top: Int, val width: Int, val height: Int, val scale: Float,
     private val bufferWidth: Int, private val bufferHeight: Int,
     private val fallbackFor: InstrumentMapCapture? = null,
+    val fullSource: Boolean = false,
 ) {
     val byteCount: Int get() = bufferWidth * bufferHeight * 4
 
@@ -50,7 +51,18 @@ internal class InstrumentMapCapture private constructor(
     companion object {
         const val LEGACY_WIDTH = 960
         const val LEGACY_HEIGHT = 540
+        const val FULL_SOURCE_CROP = -1
         private const val MAX_DISPLAY_EDGE = 16384
+
+        fun planFullSource(sourceWidth: Int, sourceHeight: Int, areaWidth: Int, areaHeight: Int): InstrumentMapCapture? {
+            if (sourceWidth !in 1..MAX_DISPLAY_EDGE || sourceHeight !in 1..MAX_DISPLAY_EDGE) return null
+            if (areaWidth !in 1..MAX_DISPLAY_EDGE || areaHeight !in 1..MAX_DISPLAY_EDGE) return null
+            val scale = minOf(1f, 4096f / maxOf(sourceWidth, sourceHeight), 2160f / minOf(sourceWidth, sourceHeight))
+            val bufferWidth = ceil(sourceWidth * scale).toInt().coerceAtLeast(1)
+            val bufferHeight = ceil(sourceHeight * scale).toInt().coerceAtLeast(1)
+            return InstrumentMapCapture(areaWidth, areaHeight, true, 0, 0, sourceWidth, sourceHeight,
+                scale, bufferWidth, bufferHeight, fullSource = true)
+        }
 
         fun plan(sourceWidth: Int, sourceHeight: Int, areaWidth: Int, areaHeight: Int,
                  fillBackground: Boolean, fallbackFor: InstrumentMapCapture? = null,

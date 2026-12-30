@@ -278,6 +278,79 @@ fn mhi2q_fps() -> i32 {
         .filter(|fps| matches!(fps, 15 | 30)).unwrap_or(0)
 }
 
+fn cluster_fps() -> i32 {
+    crate::TRANSCODER_BRIDGE.read().clone().and_then(|bridge| crate::with_env(|env|
+        env.call_method(bridge.as_obj(), "clusterFps", "()I", &[])?.i()))
+        .filter(|fps| matches!(fps, 5 | 10 | 15 | 20 | 25 | 30 | 60)).unwrap_or(30)
+}
+
+// Manual recovery from the phone home screen. Codes match ClusterRecovery.kt.
+const MANUAL_PENDING: i32 = 1;
+const MANUAL_REFRESHED: i32 = 2;
+const MANUAL_REBUILDING: i32 = 3;
+const MANUAL_SUGGESTED: i32 = 4;
+const MANUAL_MAIN_BUSY: i32 = 5;
+const MANUAL_NO_MAP: i32 = 6;
+const MANUAL_UNAVAILABLE: i32 = 7;
+const MANUAL_RESTORED: i32 = 8;
+const MANUAL_FAILED: i32 = 9;
+const MANUAL_WINDOW: Duration = Duration::from_secs(10);
+
+static MANUAL_INGRESS: parking_lot::Mutex<Option<std::sync::Weak<Ingress>>> = parking_lot::Mutex::new(None);
+static MANUAL_RESULT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+// sent, send_us, pacing_us, dropped, feedback (centi-fps + 1), feedback mono ms
+static LIVE_STATS: [AtomicU64; 6] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
+    AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+
+static MANUAL_HANDLED: AtomicU64 = AtomicU64::new(0);
+
+fn manual_result(code: i32) { MANUAL_RESULT.store(code, Ordering::Release); }
+
+fn manual_finish(code: i32) {
+    let now = MANUAL_RESULT.load(Ordering::Acquire);
+    if matches!(now, MANUAL_REBUILDING | MANUAL_SUGGESTED) {
+        let _ = MANUAL_RESULT.compare_exchange(now, code, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+
+pub(crate) fn request_manual_recovery(rebuild: bool) -> bool {
+    let Some(ingress) = MANUAL_INGRESS.lock().as_ref().and_then(std::sync::Weak::upgrade) else {
+        manual_result(MANUAL_UNAVAILABLE);
+        return false;
+    };
+    let state = ingress.state.lock();
+    let IngressState::Active { request, .. } = &*state else {
+        manual_result(MANUAL_UNAVAILABLE);
+        return false;
+    };
+    manual_result(MANUAL_PENDING);
+    request.send_modify(|desired| {
+        desired.manual = desired.manual.wrapping_add(1);
+        desired.manual_rebuild = rebuild;
+        if desired.has_live_grant() { desired.keyframe = desired.keyframe.wrapping_add(1); }
+    });
+    true
+}
+
+pub(crate) fn note_feedback_fps(fps: f64) {
+    LIVE_STATS[4].store((fps.clamp(0.0, 1000.0) * 100.0) as u64 + 1, Ordering::Relaxed);
+    LIVE_STATS[5].store(crate::timing::monotonic_nanos() / 1_000_000, Ordering::Relaxed);
+}
+
+pub(crate) fn live_stat(index: i32) -> i64 {
+    match index {
+        0..=3 => LIVE_STATS[index as usize].load(Ordering::Relaxed) as i64,
+        4 => {
+            let value = LIVE_STATS[4].load(Ordering::Relaxed);
+            let age = (crate::timing::monotonic_nanos() / 1_000_000)
+                .saturating_sub(LIVE_STATS[5].load(Ordering::Relaxed));
+            if value == 0 || age > 20_000 { -1 } else { value as i64 - 1 }
+        }
+        6 => i64::from(MANUAL_RESULT.load(Ordering::Acquire)),
+        _ => -1,
+    }
+}
+
 fn mhi2q_legacy_main(displays: &[Value]) -> bool {
     // A missing key is allowed for stock210. A malformed type or conflicting
     // UUID, extra screen, empty ID or duplicate ID remains a hard rejection.
@@ -302,8 +375,9 @@ fn mhi2q_legacy_main(displays: &[Value]) -> bool {
 }
 
 fn self_map_rate(uuid: &str, bmw: bool, peer_max: i32, mhi2q: i32) -> i32 {
-    let limit = if bmw || same_uuid(uuid, BMW_IC_UUID) ||
-        mhi2q == 30 { 30 } else { 15 };
+    let limit = if bmw || same_uuid(uuid, BMW_IC_UUID) {
+        cluster_fps()
+    } else if mhi2q == 30 { 30 } else { 15 };
     peer_max.clamp(1, limit)
 }
 
@@ -402,7 +476,7 @@ impl Display {
         let suggest_url = info.get("altScreenSuggestUIURLs").and_then(Value::as_array)
             .and_then(|urls| urls.iter().filter_map(Value::as_str).find(|url| map_url_options(url).is_some()))
             .map(str::to_owned);
-        let fps_limit = if same_uuid(&uuid, BMW_IC_UUID) { 5 } else { 2 };
+        let fps_limit = if same_uuid(&uuid, BMW_IC_UUID) { cluster_fps() } else { 2 };
         let declared_fps = airplay::display_max_fps(d).map(|fps| fps.clamp(1, 60) as i32);
         Ok(Self {
             uuid, width, height, safe: area.safe, background: area.background,
@@ -830,9 +904,9 @@ impl Encoder {
         let bridge = crate::TRANSCODER_BRIDGE.read().clone()?;
         let [x,y,w,h] = d.safe;
         crate::with_env(|env| env.with_local_frame(4,|env| {
-            let object = env.call_method(bridge.as_obj(),"openClusterMap","(IIIIIIIJJ)Lio/github/hypercar/core/ClusterMapEncoder;",
+            let object = env.call_method(bridge.as_obj(),"openClusterMap","(IIIIIIIIJJ)Lio/github/hypercar/core/ClusterMapEncoder;",
                 &[d.width.into(),d.height.into(),x.into(),y.into(),w.into(),h.into(),d.encoder_fps.into(),
-                    (round as i64).into(), (card as i64).into()])?.l()?;
+                    d.declared_max_fps.unwrap_or(-1).into(), (round as i64).into(), (card as i64).into()])?.l()?;
             if object.is_null() { return Ok(None); }
             let verify = env.call_method(&object, "needsCardVerification", "()Z", &[])?.z()?;
             Ok(Some(Self(env.new_global_ref(object)?, verify.then(|| Arc::new(tokio::sync::Semaphore::new(1))))))
@@ -948,6 +1022,8 @@ struct Request {
     revoked_show_revision: u64,
     returning_after_stop: bool,
     last_selection: Option<Selection>,
+    manual: u64,
+    manual_rebuild: bool,
 }
 
 impl Request {
@@ -1517,8 +1593,15 @@ impl Drop for Commands {
 impl Commands {
     pub(crate) fn new(info: &Value, reply: &Value, session: Arc<ScreenSession>, since: Instant, map_context: bool,
         tasks: &mut Vec<tokio::task::JoinHandle<()>>) -> Self {
-        Self::with_source_since(info, reply, session, since, tasks, Display::source_available, Encoder::open, Encoder::map_status,
-            map_context.then_some(foreground_map_entry))
+        let commands = Self::with_source_since(info, reply, session, since, tasks, Display::source_available, Encoder::open, Encoder::map_status,
+            map_context.then_some(foreground_map_entry));
+        if let Some(ingress) = &commands.ingress {
+            *MANUAL_INGRESS.lock() = Some(Arc::downgrade(ingress));
+            manual_result(0);
+            MANUAL_HANDLED.store(0, Ordering::Release);
+            LIVE_STATS[4].store(0, Ordering::Relaxed);
+        }
+        commands
     }
 
     #[cfg(test)]
@@ -1557,6 +1640,8 @@ impl Commands {
                     d.encoder_fps = self_map_rate(&d.uuid, d.bmw_instrument, peer_max, selected);
                     if selected > 0 {
                         crate::emit_log(&format!("MHI2Q: cluster requested={selected} peer={peer_max} fps={}", d.encoder_fps));
+                    } else if d.bmw_instrument || same_uuid(&d.uuid, BMW_IC_UUID) {
+                        crate::emit_log(&format!("CLUSTER: requested={} declared={} encoder={}", cluster_fps(), peer_max, d.encoder_fps));
                     }
                 }
             }
@@ -2047,6 +2132,8 @@ async fn run<S: MapSource>(displays: Vec<Display>, session: Arc<ScreenSession>, 
     let mut reported_show = 0;
     let mut deferred_show_for_main: Option<u64> = None;
     let mut main_ready_deadline: Option<(u64, Instant)> = None;
+    let mut manual_seen = rx.borrow().manual;
+    let mut manual_rebuild: Option<(u64, Instant)> = None;
     while session.session_is_live() {
         let desired = rx.borrow_and_update().clone();
         let context_ack = map_context.as_mut().and_then(|context| *context.received.borrow_and_update());
@@ -2090,6 +2177,68 @@ async fn run<S: MapSource>(displays: Vec<Display>, session: Arc<ScreenSession>, 
         }
         let status = (suggestion_target.is_some() || pending_cleanup.is_some() || desired.has_live_grant()).then(map_status);
         late_map.observe(&desired, status);
+        // A live stream already answered this press. Only its rebuild request carries over.
+        if desired.manual != manual_seen && MANUAL_HANDLED.load(Ordering::Acquire) == desired.manual &&
+            MANUAL_RESULT.load(Ordering::Acquire) != MANUAL_REBUILDING {
+            manual_seen = desired.manual;
+        }
+        if desired.manual != manual_seen {
+            manual_seen = desired.manual;
+            let map = status.unwrap_or_else(map_status);
+            let main = current_main_connection(&session);
+            crate::emit_log(&format!("CLUSTER-MANUAL: idle grant={} selection={} show={} first_idr={} cleanup={} idle_probe={} failed={} map_active={} map_ready={} card={} main={main:?}",
+                desired.has_live_grant(), desired.selection, desired.show_revision,
+                desired.first_idr_written.load(Ordering::Acquire), pending_cleanup.is_some(), idle_probe.is_some(),
+                failed_attempt.is_some(), map.active, map.ready, map.card));
+            if let Some(cleanup) = pending_cleanup.as_mut() {
+                if cleanup.parked_at_show.is_some() {
+                    cleanup.parked_at_show = None;
+                    cleanup.failures = 1;
+                    cleanup.retry_at = tokio::time::Instant::now();
+                }
+            }
+            match main {
+                None => manual_result(MANUAL_MAIN_BUSY),
+                Some(_) if map.ready_round().is_none() => manual_result(MANUAL_NO_MAP),
+                Some(_) if desired.has_live_grant() => {
+                    failed_attempt = None;
+                    receiver_retried_attempt = None;
+                    first_write_retry = None;
+                    recovered_show = None;
+                    late_map = LateMapWindow::default();
+                    manual_rebuild = Some((desired.show_revision, Instant::now() + MANUAL_WINDOW));
+                    manual_result(MANUAL_REBUILDING);
+                }
+                Some(connection) => {
+                    let Some((_, target)) = suggestion_target else {
+                        manual_result(MANUAL_UNAVAILABLE);
+                        continue;
+                    };
+                    if pending_cleanup.as_ref().is_some_and(|c| c.failures > 1) {
+                        manual_result(MANUAL_FAILED);
+                    } else if pending_cleanup.is_some() {
+                        manual_result(MANUAL_REBUILDING);
+                        // Retry once the retired allocation is released.
+                        manual_seen = desired.manual.wrapping_sub(1);
+                    } else {
+                        let check = |write: &mut dyn FnMut() -> io::Result<usize>| {
+                            with_current_main(&session, connection, || {
+                                let current = rx.borrow();
+                                if current.selection != desired.selection || current.has_live_grant() { return None; }
+                                Some(write())
+                            })
+                        };
+                        let (started, cseq) = suggest_ui(&session, &target.suggest_urls, &check, None).await;
+                        crate::emit_log(&format!("CLUSTER-MANUAL: suggestUI started={started} CSeq={cseq:?}"));
+                        if started {
+                            suggestion.observe(&desired, map, None);
+                            suggestion.mark_suggested(map.round, connection, None);
+                        }
+                        manual_result(if started { MANUAL_SUGGESTED } else { MANUAL_FAILED });
+                    }
+                }
+            }
+        }
         if let Some(mut idle) = idle_probe.take() {
             let previous_main = idle.origin.main;
             let ready = idle.main_ready(&session, &desired, status);
@@ -2484,6 +2633,20 @@ async fn run<S: MapSource>(displays: Vec<Display>, session: Arc<ScreenSession>, 
                     session.control.trace_id(), desired.show_revision
                 ));
             }
+            if let Some((show, until)) = manual_rebuild {
+                if show != desired.show_revision {
+                    manual_rebuild = None;
+                } else if Instant::now() >= until {
+                    manual_rebuild = None;
+                    manual_finish(MANUAL_FAILED);
+                } else if main.is_some() {
+                    failed_attempt = None;
+                    first_write_retry = None;
+                    recovered_show = None;
+                    late_map = LateMapWindow::default();
+                    main_ready_deadline = Some((show, Instant::now() + BMW_FIRST_IDR_WINDOW));
+                }
+            }
             let initial_deadline = desired.first_idr_deadline(display).map(|deadline| {
                 let deadline = main_ready_deadline
                     .filter(|(rev, _)| *rev == desired.show_revision)
@@ -2561,6 +2724,7 @@ async fn run<S: MapSource>(displays: Vec<Display>, session: Arc<ScreenSession>, 
                     first_idr(&bytes, &source_display).then_some((encoder, MapFrame { bytes, options_revision, guidance, sampled_at, keyframe }, binding))
                 }).await.ok().flatten();
                 if let Some((encoder, first, binding)) = source {
+                    manual_rebuild = None;
                     if receiver_retry {
                         receiver_retried_attempt = Some(attempt);
                         failed_attempt = None;
@@ -2596,6 +2760,7 @@ async fn run<S: MapSource>(displays: Vec<Display>, session: Arc<ScreenSession>, 
                         recovered_show = Some(desired.show_revision);
                     }
                     if let Err(e) = result {
+                        manual_finish(MANUAL_FAILED);
                         // The failed stream belongs to this card. The receiver's showUI
                         // remains valid for a replacement card until it is explicitly revoked.
                         if !recovering && !receiver_retry && e.is_startup_retryable() && before_first_idr_deadline(first_deadline) &&
@@ -3769,6 +3934,7 @@ async fn stream(display: &Display, session: &ScreenSession, rx: &watch::Receiver
             };
             if let Some(options_revision) = last_written_options {
                 feedback = publish(map.card, frame.scene);
+                manual_finish(MANUAL_RESTORED);
                 crate::emit_log(&format!("CLUSTER-PROBE: RTSP#{} adopted in-flight IDR connection={connection} revision={show_revision}",
                     session.control.trace_id()));
                 // The probe was sampled before SETUP and the showUI wait. Start the
@@ -3780,7 +3946,29 @@ async fn stream(display: &Display, session: &ScreenSession, rx: &watch::Receiver
             }
         }
         let mut parked_at: Option<Instant> = None;
+        let mut manual_seen = rx.borrow().manual;
         loop {
+            let (manual, rebuild) = { let current = rx.borrow(); (current.manual, current.manual_rebuild) };
+            if manual != manual_seen {
+                manual_seen = manual;
+                MANUAL_HANDLED.store(manual, Ordering::Release);
+                let live = grant_current();
+                crate::emit_log(&format!("CLUSTER-MANUAL: streaming connection={connection} revision={show_revision} rebuild={rebuild} live={live} first_written={first_written} parked={} {}",
+                    parked_at.is_some(), sender.diagnostics()));
+                if !live {
+                    manual_result(MANUAL_MAIN_BUSY);
+                } else if rebuild {
+                    manual_result(MANUAL_REBUILDING);
+                    crate::emit_log(&format!("{log_tag}: retire type111 connection={connection} revision={show_revision} reason=manual_rebuild"));
+                    break;
+                } else {
+                    sender.rearm_instrument_config();
+                    sample = None;
+                    needs_idr = true;
+                    idr_attempts = 0;
+                    manual_result(MANUAL_REFRESHED);
+                }
+            }
             if !grant_current() {
                 feedback.take();
                 let reason = if !session.session_is_live() { Some("session_ended") }
@@ -4095,6 +4283,7 @@ async fn stream(display: &Display, session: &ScreenSession, rx: &watch::Receiver
             // sample so the last route is cleared and recovery requires a fresh IDR.
             if sample.as_ref().is_some_and(MapFrame::expired) {
                 expired_samples += 1;
+                LIVE_STATS[3].fetch_add(1, Ordering::Relaxed);
                 sample = None;
             }
             let Some(frame) = &sample else {
@@ -4148,6 +4337,12 @@ async fn stream(display: &Display, session: &ScreenSession, rx: &watch::Receiver
                 Some(&mut performance.verify)).await;
             let picture = (sender.frames_sent() != before).then(|| sender.instrument_tcp_elapsed());
             performance.observe((map.card, scene), &written, picture);
+            if matches!(&written, Ok(MapWrite::Checked(true))) && picture.is_some() {
+                LIVE_STATS[0].fetch_add(1, Ordering::Relaxed);
+                LIVE_STATS[1].fetch_add(write_started.elapsed().as_micros() as u64, Ordering::Relaxed);
+            } else {
+                LIVE_STATS[3].fetch_add(1, Ordering::Relaxed);
+            }
             let unverified = matches!(&written, Ok(MapWrite::Unverified)) && source_card.is_some() && grant_current();
             let amap_missed = unverified && encoder.carwith_amap();
             if unverified && (amap_missed || encoder.content_window_required()) {
@@ -4236,6 +4431,7 @@ async fn stream(display: &Display, session: &ScreenSession, rx: &watch::Receiver
                     session.control.trace_id(), display.width, display.height, presentation.background));
                 first_written = true;
                 first_idr_written.store(true, Ordering::Release);
+                manual_finish(MANUAL_RESTORED);
             }
             if frame.keyframe != written_keyframe && first_idr(&frame.bytes, display) {
                 written_keyframe = frame.keyframe;
@@ -4259,6 +4455,7 @@ async fn stream(display: &Display, session: &ScreenSession, rx: &watch::Receiver
             wait_for_next_map_frame(&mut keyframe_requests, selected, (frame.options_revision, frame.guidance), round, written_keyframe,
                 display, map_status, frame_source, frame.sampled_at.into()).await;
             performance.cadence.add(wait_started.elapsed());
+            LIVE_STATS[2].fetch_add(wait_started.elapsed().as_micros() as u64, Ordering::Relaxed);
             sample = None;
         }
         Ok(())
@@ -6218,7 +6415,7 @@ mod tests {
                 ])),
             ])]))]);
             displays = Offer::BmwInstrument.resolve(&info, &accepted_alt_screen()).unwrap();
-            assert_eq!((displays[0].width, displays[0].height, displays[0].encoder_fps), (96, 72, 5));
+            assert_eq!((displays[0].width, displays[0].height, displays[0].encoder_fps), (96, 72, 30));
             ingress.configure_views(&displays);
             let update = Value::dict(vec![("uuid", Value::str(BMW_IC_UUID)), ("viewAreaIndex", Value::int(1))]);
             assert_eq!(ingress.update_area(&update, Instant::now()), Some(true));
@@ -6265,7 +6462,7 @@ mod tests {
         } else if declared {
             |d: &Display, _, _| {
                 assert!(!DECLARED_OPENED.swap(true, Ordering::AcqRel), "showUI must retain the declared-canvas encoder");
-                assert_eq!((d.width, d.height, d.encoder_fps), (96, 72, 5));
+                assert_eq!((d.width, d.height, d.encoder_fps), (96, 72, 30));
                 assert_eq!(d.safe, [4, 2, 88, 64], "the probe must open with the current receiver view");
                 Some(ProbeMap { declared: true, ..Default::default() })
             }
@@ -7486,7 +7683,7 @@ mod tests {
         assert!(wait.until_live_frame());
         assert!(!wait.expired(start + Duration::from_millis(19999), lost));
         assert!(wait.expired(start + Duration::from_secs(20), lost));
-        for (id, limit, expected) in [(BMW_IC_UUID, 60, 5), (BMW_IC_UUID, 3, 3), (AUX, 60, 2)] {
+        for (id, limit, expected) in [(BMW_IC_UUID, 60, 30), (BMW_IC_UUID, 3, 3), (AUX, 60, 2)] {
             let mut panel = display(111, id);
             if let Value::Dict(fields) = &mut panel { fields.push((Value::str("maxFPS"), Value::int(limit))); }
             let info = Value::dict(vec![("displays", Value::array(vec![display(110, MAIN), panel]))]);
@@ -8259,7 +8456,7 @@ mod tests {
         let mut workers = Vec::new();
         let commands = Commands::with_source(&info, &accepted_alt_screen(), f.session.clone(), &mut workers,
             |_| true, |display, _, _| {
-                if AMAP { assert!(display.bmw_instrument && display.encoder_fps == 5); }
+                if AMAP { assert!(display.bmw_instrument && display.encoder_fps == 30); }
                 Some(WindowMap::<AMAP> {
                     gate: Arc::new(tokio::sync::Semaphore::new(1)), samples: AtomicUsize::new(0),
                 })
@@ -10695,7 +10892,7 @@ mod tests {
         let panel = |view, safe| declared(vec![display(110, MAIN), idc23_panel(1, BMW_IC_UUID, 1088, 480, view, safe)]);
         let strip = [534, 72, 8, 368];
         let ic = panel(full, strip).unwrap();
-        assert_eq!((ic.width, ic.height, ic.encoder_fps), (1088, 480, 5));
+        assert_eq!((ic.width, ic.height, ic.encoder_fps), (1088, 480, 30));
         assert_eq!(ic.background, full.map(|v| v as i32));
         assert_eq!(ic.safe, strip.map(|v| v as i32));
         assert!(panel([4, 2, 64, 48], [60, 34, 8, 16]).is_some());

@@ -1522,6 +1522,18 @@ pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeResetNa
 ) {send_navigation_audio(engine::SourceEvent::ResetNavigationAudio);}
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeRecoverCluster(
+    _env: JNIEnv, _cls: JClass, rebuild: jboolean,
+) -> jboolean {
+    if cluster_screen::request_manual_recovery(rebuild != JNI_FALSE) { JNI_TRUE } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeClusterStat(
+    _env: JNIEnv, _cls: JClass, index: jint,
+) -> jlong { cluster_screen::live_stat(index) }
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeBeginNavigationRoute(
     _env: JNIEnv, _cls: JClass,
 ) { send_navigation_audio(engine::SourceEvent::NavigationRouteStarted); }

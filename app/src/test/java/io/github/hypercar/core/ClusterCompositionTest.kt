@@ -43,11 +43,12 @@ class ClusterCompositionTest {
     }
 
     @Test fun distanceEtaAndBearingInvalidateOnlyTheirOwnTile() {
-        val key = ClusterGuidanceKey(ClusterMapLayout(view, safe), "50 m", "12:45", 10, false)
+        val turn = io.github.hypercar.navigation.ClusterTurnInfo(io.github.hypercar.navigation.ClusterIcon.RIGHT, 50, "人民路")
+        val key = ClusterGuidanceKey(ClusterMapLayout(view, safe), turn, emptyList(), ClusterTripText(null, "12分钟", 3, "12:45到达"), 10, false, ClusterMapTune.DEFAULT)
         assertTrue(key.bannerChanged(null))
         assertTrue(key.compassChanged(null))
-        for (next in listOf(key.copy(text = "40 m"), key.copy(eta = null))) {
-            assertTrue(next.bannerChanged(key))
+        for (next in listOf(key.copy(turn = turn.copy(meters = 40)), key.copy(turn = turn.copy(road = "解放路")), key.copy(trip = null))) {
+            assertTrue(next.bannerChanged(key) || next.tripChanged(key))
             assertFalse(next.compassChanged(key))
         }
         for (next in listOf(key.copy(course = 12), key.copy(course = null))) {

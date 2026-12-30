@@ -37,6 +37,7 @@ internal class MapImeDiagnostics(private val mapDisplay: Int, private val intera
                     val dump = ShizukuTools.exec(DUMP, timeoutMs = 7_000) { isActive && interactive() }
                     if (!isActive || !HyperCarRepo.logRecording || !interactive()) break
                     val snapshot = MapImeSnapshot.parse(mapDisplay, dump.out)
+                    ImeSessionDiagnostics.observe(mapDisplay, snapshot)
                     val now = SystemClock.elapsedRealtime()
                     HyperCarRepo.log("MAP-IME: tap=$started sample=$sample elapsedMs=${now - started} " +
                         "mapDisplay=$mapDisplay imePolicy=$policy ${snapshot.summary}")

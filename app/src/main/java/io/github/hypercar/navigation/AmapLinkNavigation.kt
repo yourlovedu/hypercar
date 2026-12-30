@@ -954,15 +954,18 @@ internal object AmapLinkNavigation {
     private val state = AmapLinkNavigationState(signalStrings = StatusStrings { id, args ->
         HyperCarRepo.applicationResources?.getString(id, *args).orEmpty()
     }, carPlusLog = { HyperCarRepo.log(it) })
+    /** Survives Link rebinds; cleared when the probe stops or the route ends. */
+    val held = ClusterHeldGuidance(log = { HyperCarRepo.log(it) })
     fun begin() = HudSourceWrites.publish { state.begin() }
     fun clear(token: Long) = HudSourceWrites.publish { state.clear(token) }
-    fun clear() = HudSourceWrites.publish { state.clear() }
+    fun clear() = HudSourceWrites.publish { state.clear(); held.clear() }
     fun accept(token: Long, type: Int, data: org.json.JSONObject?, now: Long, completedAt: Long,
         message: LinkPayload.Message, payload: LinkPayload) =
         HudSourceWrites.publish {
             // A retired reader can finish decoding after rebind. It must not
             // observe notifications or alter the replacement binding's route.
             if (!state.ownsBinding(token)) return@publish false
+            if (HyperCarRepo.mapNavigationAllowed) runCatching { held.accept(type, data, now) }
             val carPlus = HyperCarRepo.carPlusLinkTripAllowed
             val xiaomi = HyperCarRepo.xiaomiInstrumentMapSelected
             val receivedAt = if (carPlus || xiaomi) message.receivedAt else completedAt

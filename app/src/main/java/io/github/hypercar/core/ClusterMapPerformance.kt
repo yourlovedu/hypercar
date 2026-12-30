@@ -30,6 +30,35 @@ internal class ClusterMapPerformance {
         }
     }
 
+    data class LiveTiming(val avgMs: Int, val maxMs: Int)
+    data class LiveTimings(
+        val capture: LiveTiming, val mapWait: LiveTiming, val compose: LiveTiming, val codec: LiveTiming,
+    )
+
+    private class LiveStage {
+        private var sumNs = 0L
+        private var maxNs = 0L
+        private var count = 0
+        fun add(ns: Long) {
+            if (ns < 0) return
+            sumNs += ns
+            maxNs = maxOf(maxNs, ns)
+            count++
+        }
+        fun take(): LiveTiming {
+            val avg = if (count == 0) 0 else (sumNs / count / 1_000_000L).toInt()
+            val max = (maxNs / 1_000_000L).toInt()
+            sumNs = 0
+            maxNs = 0
+            count = 0
+            return LiveTiming(avg, max)
+        }
+    }
+
+    private val liveCapture = LiveStage()
+    private val liveWait = LiveStage()
+    private val liveCompose = LiveStage()
+    private val liveCodec = LiveStage()
     private val capture = Stage()
     private var amapNative: Stage? = null
     private var amapFallback: Stage? = null
@@ -65,8 +94,12 @@ internal class ClusterMapPerformance {
     fun capture(elapsedNs: Long, viaGpu: Boolean = false) {
         if (viaGpu) gpu = true else canvas = true
         capture.add(elapsedNs)
+        liveCapture.add(elapsedNs)
     }
-    fun mapWait(elapsedNs: Long) = mapWait.add(elapsedNs)
+    fun mapWait(elapsedNs: Long) {
+        mapWait.add(elapsedNs)
+        liveWait.add(elapsedNs)
+    }
     fun amapSnapshot(fallback: Boolean, elapsed: Long, produced: Boolean, carPlus: Boolean = false) {
         carPlusCapture = carPlus
         val stage = if (fallback) amapFallback ?: Stage().also { amapFallback = it }
@@ -75,8 +108,15 @@ internal class ClusterMapPerformance {
         if (!produced) amapMisses++
         if (elapsed >= 200_000_000L) amapSlow++
     }
-    fun compose(elapsedNs: Long) = compose.add(elapsedNs)
-    fun codec(elapsedNs: Long) = codec.add(elapsedNs)
+    fun compose(elapsedNs: Long) {
+        compose.add(elapsedNs)
+        liveCompose.add(elapsedNs)
+    }
+    fun codec(elapsedNs: Long) {
+        codec.add(elapsedNs)
+        liveCodec.add(elapsedNs)
+    }
+    fun takeLiveTimings() = LiveTimings(liveCapture.take(), liveWait.take(), liveCompose.take(), liveCodec.take())
     fun uploaded(bytes: Long) {
         if (bytes > 0) overlayBytes += bytes
     }

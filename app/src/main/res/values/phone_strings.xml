@@ -458,6 +458,7 @@
     <string name="phone_select_carlife">"Select CarLife+"</string>
     <string name="phone_authorization_refresh_hint">"Status refreshes when you return from the installation or authorization screen."</string>
     <string name="phone_hypercar_calls">"Calls in the HyperCar interface (experimental)"</string>
+    <string name="phone_cluster_settings">Instrument cluster</string>
     <string name="phone_instrument_map">"Instrument cluster map"</string>
     <string name="phone_cluster_crop">Cluster map crop offset</string>
     <string name="phone_cluster_card">Home card</string>

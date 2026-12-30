@@ -27,7 +27,20 @@ internal object AmapLinkProbe {
         val reader = active ?: Reader(context.applicationContext, diagnosticOnly = false).also { active = it }
         reader.bind(mapStarted) // A real map launch renews an exhausted startup retry budget.
     }
-    @Synchronized fun stop() { active?.close(); active = null }
+    @Synchronized fun stop() { active?.close(); active = null; AmapLinkNavigation.held.clear() }
+
+    /** Asks AMap to resend guidance, rebinding when the link is down. */
+    @Synchronized fun refresh(context: Context?, manual: Boolean): String {
+        if (!HyperCarRepo.mapNavigationAllowed) return "disabled"
+        val reader = active?.takeUnless { it.diagnosticOnly }
+        if (reader == null) {
+            if (!manual || context == null) return "stopped"
+            start(context, mapStarted = true)
+            return "started"
+        }
+        reader.refresh(manual)
+        return "requested"
+    }
     @Synchronized fun onSystemGuidance(claim: () -> Boolean) {
         active?.takeUnless { it.diagnosticOnly }?.offerGuidance(claim)
     }
@@ -63,6 +76,14 @@ internal object AmapLinkProbe {
         }
         fun bind(mapStarted: Boolean = false) {
             main.post { bindOnMain(mapStarted, false) }
+        }
+        fun refresh(manual: Boolean) {
+            main.post {
+                if (closed) return@post
+                val attempt = current
+                if (attempt == null) bindOnMain(manual, false)
+                else attempt.refresh(manual)
+            }
         }
         fun offerGuidance(claim: () -> Boolean) {
             if (sourceUid >= 0 && state.offerGuidance(claim)) main.post { bindOnMain(false, true) }
@@ -119,6 +140,32 @@ internal object AmapLinkProbe {
             @Volatile private var authenticated = false
             @Volatile private var registered = false
             @Volatile private var remote: IBinder? = null
+            @Volatile private var refreshToken = ""
+
+            fun refresh(manual: Boolean) {
+                val service = remote
+                if (!registered) return // The bind in flight refreshes on registration.
+                if (service == null || !service.isBinderAlive || refreshToken.isEmpty()) {
+                    if (manual) rebind()
+                    return
+                }
+                queue {
+                    if (!alive()) return@queue
+                    val request = JSONObject().put("cmd", 7).put("requestId", (System.nanoTime() % 900000 + 100000).toInt())
+                        .put("token", refreshToken).put("sessionId", "hypercar-$token")
+                    val success = runCatching { call(service, 2) { it.writeString(request.toString()) }.let { response -> try {
+                        JSONObject(response.readString().orEmpty()).optString("status") == "success"
+                    } finally { response.recycle() } } }.getOrDefault(false)
+                    log("refresh query cmd=7 manual=$manual success=$success")
+                    if (!success && manual) main.post { rebind() }
+                }
+            }
+
+            private fun rebind() {
+                if (closed || current !== this) return
+                retire(); current = null
+                bindOnMain(true, false)
+            }
             var bound = false // main thread
             private fun alive() = !closed && !retired && state.accepts(token)
             val watchdog = Runnable { if (alive() && !registered) retry(this, "bind/auth timeout") }
@@ -228,6 +275,7 @@ internal object AmapLinkProbe {
                     }
                     // Documented read-only commands: refresh key guidance and query structure.
                     val authToken = authResult.optJSONObject("data")?.optString("token").orEmpty()
+                    refreshToken = authToken
                     if (accepted && authToken.isNotEmpty()) for (cmd in listOf(7, 5)) {
                         if (!alive()) break
                         val request = JSONObject().put("cmd", cmd).put("requestId", (System.nanoTime() % 900000 + 100000).toInt())

@@ -34,6 +34,14 @@ internal data class PairedReceiver(val mac: String, val protocolName: String, va
 object SettingsStore {
     const val DEFAULT_VIDEO_WIDTH = 1920
     const val DEFAULT_VIDEO_HEIGHT = 1080
+    internal const val DEFAULT_CLUSTER_FPS = 30
+    internal val CLUSTER_FPS_OPTIONS = listOf(5, 10, 15, 20, 25, 30, 60)
+    internal const val CLUSTER_OFFSET_MIN = -1000
+    internal const val CLUSTER_OFFSET_MAX = 1000
+    internal const val CLUSTER_OFFSET_STEP = 10
+    internal const val CLUSTER_ZOOM_MIN = 50
+    internal const val CLUSTER_ZOOM_MAX = 200
+    internal const val CLUSTER_ZOOM_STEP = 5
 
 
     @Volatile
@@ -85,6 +93,12 @@ object SettingsStore {
     private const val KEY_WIDTH = "video_width"
     private const val KEY_HEIGHT = "video_height"
     private const val KEY_FPS = "video_fps"
+    private const val KEY_CLUSTER_FPS = "cluster_fps"
+    private const val KEY_CLUSTER_FULL_DISPLAY = "cluster_full_display"
+    private const val KEY_CLUSTER_OFFSET_X = "cluster_offset_x"
+    private const val KEY_CLUSTER_OFFSET_Y = "cluster_offset_y"
+    private const val KEY_CLUSTER_ZOOM = "cluster_zoom_percent"
+
     private const val KEY_KEEP_ALIVE_STATS = "keep_alive_stats"
     private const val KEY_DEBUG_LOG = "debug_log_enabled"
     private const val KEY_STABLE_DEVICE_ID = "stable_device_id"
@@ -201,6 +215,58 @@ object SettingsStore {
             require(value == 15 || value == 30)
             p().edit().putInt("mhi2q_cluster_fps", value).apply()
         }
+
+    var clusterFps: Int
+        get() = p().getInt(KEY_CLUSTER_FPS, DEFAULT_CLUSTER_FPS).takeIf { it in CLUSTER_FPS_OPTIONS } ?: DEFAULT_CLUSTER_FPS
+        set(value) {
+            require(value in CLUSTER_FPS_OPTIONS)
+            p().edit().putInt(KEY_CLUSTER_FPS, value).apply()
+        }
+
+    var clusterFullDisplay: Boolean
+        get() = p().getBoolean(KEY_CLUSTER_FULL_DISPLAY, false)
+        set(value) = p().edit().putBoolean(KEY_CLUSTER_FULL_DISPLAY, value).apply()
+
+    var clusterOffsetX: Int
+        get() = p().getInt(KEY_CLUSTER_OFFSET_X, 0).coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX)
+        set(value) = p().edit().putInt(KEY_CLUSTER_OFFSET_X, value.coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX)).apply()
+
+    var clusterOffsetY: Int
+        get() = p().getInt(KEY_CLUSTER_OFFSET_Y, 0).coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX)
+        set(value) = p().edit().putInt(KEY_CLUSTER_OFFSET_Y, value.coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX)).apply()
+
+    var clusterZoomPercent: Int
+        get() = p().getInt(KEY_CLUSTER_ZOOM, 100).coerceIn(CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX)
+        set(value) = p().edit().putInt(KEY_CLUSTER_ZOOM, value.coerceIn(CLUSTER_ZOOM_MIN, CLUSTER_ZOOM_MAX)).apply()
+
+    internal fun clusterWidget(widget: io.github.hypercar.core.ClusterWidget): io.github.hypercar.core.ClusterOverlayTune {
+        val store = p()
+        val key = "cluster_${widget.key}_"
+        val touched = store.contains(key + "x") || store.contains(key + "y") || store.contains(key + "scale")
+        val legacy = io.github.hypercar.core.legacyWidgetTune(widget, store.getInt(key + "x", 0),
+            store.getInt(key + "y", 0), store.getInt(key + "scale", 100), touched)
+        return legacy.copy(
+            width = store.getInt(key + "w", legacy.width).coerceIn(io.github.hypercar.core.ClusterMapTune.WIDTH_MIN,
+                io.github.hypercar.core.ClusterMapTune.WIDTH_MAX),
+            height = store.getInt(key + "h", legacy.height).coerceIn(io.github.hypercar.core.ClusterMapTune.HEIGHT_MIN,
+                io.github.hypercar.core.ClusterMapTune.HEIGHT_MAX),
+        )
+    }
+
+    internal fun setClusterWidget(widget: io.github.hypercar.core.ClusterWidget,
+                                  tune: io.github.hypercar.core.ClusterOverlayTune?) {
+        val key = "cluster_${widget.key}_"
+        val edit = p().edit()
+        if (tune == null) {
+            for (suffix in listOf("x", "y", "scale", "w", "h")) edit.remove(key + suffix)
+        } else {
+            edit.putInt(key + "x", tune.offsetX.coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX))
+            edit.putInt(key + "y", tune.offsetY.coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX))
+            edit.putInt(key + "w", tune.widthFor(widget))
+            edit.putInt(key + "h", tune.heightFor(widget))
+        }
+        edit.apply()
+    }
 
     var hcp3Trial: Hcp3Trial
         get() {

@@ -182,6 +182,11 @@ impl FeedbackTrace {
         // Do not extend the sender lifetime while parsing a late reply.
         let (id, display, (card, scene), activation) = requested.upgrade()
             .map(|t| (t.stream_id, t.display.clone(), t.source, t.activation.clone()))?;
+        if throttled && !cfg!(test) && !body.is_empty() {
+            if let Some(fps) = stats_for(body, id, 111, Some(&display), report).rfps {
+                crate::cluster_screen::note_feedback_fps(fps);
+            }
+        }
         if throttled {
             // Throttle log output, not detection. A short show may have only
             // one positive report, immediately after an empty or zero poll.
@@ -195,6 +200,7 @@ impl FeedbackTrace {
             let p = pipeline.lock();
             if p.control_trace_id != Some(rtsp) || !p.instrument_video.ptr_eq(requested) ||
                 !requested.upgrade().is_some_and(|t| t.selected()) { return None; }
+            if let Some(fps) = stats.rfps { crate::cluster_screen::note_feedback_fps(fps); }
             positive && activation.as_ref().is_some_and(|timing| !timing.positive.swap(true, Ordering::Relaxed))
         };
         if throttled && !first_positive { return None; }

@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+
 import io.github.hypercar.core.LinkState
 import io.github.hypercar.core.HomeStartIssue
 import io.github.hypercar.core.SessionSnapshot
@@ -179,6 +180,7 @@ fun HomeScreen(
                         onOpenShizuku = onOpenShizukuSettings,
                         degradedHint = degradedChipHint(snapshot, startup),
                     )
+                    ClusterStatusCard(snapshot.link is LinkState.Connected)
                     Spacer(modifier = Modifier.height(LocalFloatingNavBarClearance.current))
                 }
                 Column(
@@ -229,6 +231,7 @@ fun HomeScreen(
                     onOpenShizuku = onOpenShizukuSettings,
                     degradedHint = degradedChipHint(snapshot, startup),
                 )
+                ClusterStatusCard(snapshot.link is LinkState.Connected)
                 if (startup.manualReady) Checklist()
                 if (snapshot.link is io.github.hypercar.core.LinkState.Connected) {
                     ConnectionStageCard(snapshot.pipeline.takeIf { it.active }
@@ -241,6 +244,8 @@ fun HomeScreen(
         }
     }
 }
+
+
 
 @Composable
 private fun ProjectionHelpCard(snapshot: SessionSnapshot) {

@@ -462,6 +462,7 @@ object MapPreview {
 
         fun send(event: MotionEvent, tap: Boolean = false, ime: MapImeDiagnostics? = null): String {
             val target = output ?: return "ERR map detached"
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) io.github.hypercar.core.ClusterDiagnostics.touched()
             if (independent) return SpikeShell.touchMapCard(id, event, this, target.display.owner)
             return touch?.send(event, tap, ime) {
                 _keyboardFrozen.value = target
@@ -1281,6 +1282,7 @@ object MapPreview {
         fullscreen = false
         try {
             if (displayId > 0) {
+                ImeSessionDiagnostics.beforeDisconnect(displayId, "disconnect")
                 val result = mapDisplay.update(null)
                 HyperCarRepo.log("CARUI-PREVIEW: 断开投屏，保留地图/导航 display=$displayId $result")
             }
@@ -1735,6 +1737,7 @@ object MapPreview {
         clearCardRetry()
         MapDiagnostics.stop()
         io.github.hypercar.navigation.AmapLinkProbe.stop()
+        ImeSessionDiagnostics.beforeDisconnect(displayId, "release")
         mapDisplay.release()
         if (activeProvider?.needsMapTaskCheck == true) {
             cardBridge?.retireClusterSource()

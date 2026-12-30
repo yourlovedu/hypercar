@@ -755,6 +755,8 @@ object HyperCarRepo {
     internal val mhi2qClusterFps: Int get() =
         if (sessionLive.get() && sessionProfile?.id == HeadUnitProfiles.AUDI_MHI2Q_ID)
             SettingsStore.mhi2qClusterFps else 0
+    internal val clusterFps: Int get() = SettingsStore.clusterFps
+    internal val clusterSession: Long get() = connectionAttemptId
     internal val mhi2qZoomAttempt: Long get() =
         if (sessionLive.get() && sessionProfile?.id == HeadUnitProfiles.AUDI_MHI2Q_ID &&
             sessionCarSource == "car_ui") connectionAttemptId else 0L
@@ -8942,6 +8944,7 @@ object HyperCarRepo {
 
     private fun appContext(): android.content.Context? = appCtx
     internal val applicationResources get() = appCtx?.resources
+    internal val clusterContext: android.content.Context? get() = appCtx
 
     private fun bluetoothName(device: BluetoothDevice): String? =
         try { device.name } catch (_: SecurityException) { null }

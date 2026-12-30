@@ -62,6 +62,7 @@ import io.github.hypercar.update.UpdateCenter
 private enum class SettingsPage(@androidx.annotation.StringRes val title: Int) {
     Main(R.string.phone_settings),
     Car(R.string.phone_my_head_unit),
+    Cluster(R.string.phone_cluster_settings),
     ElectricVehicle(R.string.phone_electric_vehicles),
     HeadUnitPicker(R.string.phone_choose_a_head_unit_profile),
     Display(R.string.phone_display_and_sound),
@@ -93,8 +94,10 @@ fun SettingsScreen(
     val developerMode = remember(SettingsRevision.value) { SettingsStore.developerModeEnabled }
     val developerMenuVisible = remember(SettingsRevision.value) { SettingsStore.developerMenuVisible }
     val isSelfRenderedUi = startup.source == "car_ui"
+    val clusterAvailable = remember(SettingsRevision.value, target) { clusterSettingsAvailable(target) }
     val page = SettingsPage.entries.firstOrNull {
         it.name == pageName &&
+            (it != SettingsPage.Cluster || clusterAvailable) &&
             (it != SettingsPage.Developer || developerMenuVisible) &&
             (it != SettingsPage.CarUi || isSelfRenderedUi)
     } ?: SettingsPage.Main
@@ -135,6 +138,11 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall)
                         GlassPanel(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
                             SettingsMenuItem(stringResource(R.string.phone_my_head_unit), stringResource(R.string.phone_car_settings_summary)) { open(SettingsPage.Car) }
+                            if (clusterAvailable) {
+                                HorizontalDivider(color = StrokeGlass.copy(alpha = 0.5f))
+                                SettingsMenuItem(stringResource(R.string.phone_cluster_settings),
+                                    io.github.hypercar.core.ct("帧率、地图位置和导航控件", "Frame rate, map position and guidance widgets")) { open(SettingsPage.Cluster) }
+                            }
                             HorizontalDivider(color = StrokeGlass.copy(alpha = 0.5f))
                             SettingsMenuItem(stringResource(R.string.phone_display_and_sound), stringResource(R.string.phone_display_settings_summary)) { open(SettingsPage.Display) }
                             if (isSelfRenderedUi) {
@@ -188,6 +196,7 @@ fun SettingsScreen(
                         PermissionSettingsSection()
                         ShizukuSection()
                     }
+                    SettingsPage.Cluster -> ClusterSettingsSection(connected = linkConnected)
                     SettingsPage.Appearance -> AppearanceSection()
                     SettingsPage.Advanced -> {
                         val context = LocalContext.current

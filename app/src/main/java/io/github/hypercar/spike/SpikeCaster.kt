@@ -85,6 +85,7 @@ class SpikeCaster(
 
     /** 编码器 InputSurface：可以由 shell UserService 拿去建屏（S3 推荐路径）。 */
     val encoderSurface: Surface? get() = inputSurface
+    internal val encoderName: String get() = runCatching { codec?.name }.getOrNull() ?: "unknown"
 
     /** P2：切源时暂停/恢复推帧；暂停期间仍排空编码器，恢复时先请求关键帧。 */
     fun setPushing(enabled: Boolean) {

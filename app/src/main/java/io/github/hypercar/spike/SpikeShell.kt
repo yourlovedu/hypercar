@@ -331,10 +331,14 @@ object SpikeShell {
         }.getOrElse { "ERR ${it.javaClass.simpleName}: ${it.message}" }
 
     fun touchEvent(displayId: Int, event: MotionEvent): String =
-        call("touchEvent") { it.touchEvent(displayId, event) }
+        call("touchEvent") {
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) io.github.hypercar.core.ClusterDiagnostics.touched()
+            it.touchEvent(displayId, event)
+        }
 
     internal fun touchMapCard(displayId: Int, event: MotionEvent, admission: IMapCardTouchAdmission, owner: IBinder?): String =
         call("touchMapCard") {
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) io.github.hypercar.core.ClusterDiagnostics.touched()
             if (displayId <= 0 || owner == null || it.asBinder() !== owner) "ERR display owner changed"
             else it.touchMapCard(displayId, event, admission)
         }
@@ -375,7 +379,10 @@ object SpikeShell {
         val shell = service ?: return null
         return readMapPixels(plan) { memory ->
             shell.captureInstrumentMap(displayOwner, id, w, h, plan.areaWidth, plan.areaHeight,
-                plan.fillBackground, plan.left, plan.top, memory)
+                plan.fillBackground,
+                if (plan.fullSource) InstrumentMapCapture.FULL_SOURCE_CROP else plan.left,
+                if (plan.fullSource) InstrumentMapCapture.FULL_SOURCE_CROP else plan.top,
+                memory)
         }
     }
 
@@ -409,7 +416,10 @@ object SpikeShell {
         val bound = mapService()?.takeIf { it.asBinder() === expected } ?: return null
         val image = readMapPixels(plan) { memory ->
             bound.captureCarWithMap(processHost, source.wire(), plan.areaWidth, plan.areaHeight,
-                plan.fillBackground, plan.left, plan.top, memory).also { size ->
+                plan.fillBackground,
+                if (plan.fullSource) InstrumentMapCapture.FULL_SOURCE_CROP else plan.left,
+                if (plan.fullSource) InstrumentMapCapture.FULL_SOURCE_CROP else plan.top,
+                memory).also { size ->
                 if ((source.windowToken != null || source.amapWindowToken != null) &&
                     size?.isEmpty() == true && mapServiceBinder === expected) onWindowLost()
             }
