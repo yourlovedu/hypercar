@@ -39,7 +39,9 @@ internal class ClusterGuidance : AutoCloseable {
         private set
     var lanes: ClusterOverlay? = null
         private set
-    var trip: ClusterOverlay? = null
+    var remain: ClusterOverlay? = null
+        private set
+    var arrive: ClusterOverlay? = null
         private set
 
     private inline fun render(old: ClusterOverlay?, bounds: DisplayRect, draw: (Canvas) -> Unit): ClusterOverlay {
@@ -93,9 +95,13 @@ internal class ClusterGuidance : AutoCloseable {
         }
         if (key.tripChanged(old)) {
             val text = key.trip
-            trip = if (text == null) drop(trip) else {
-                val bounds = layout.widgetBounds(ClusterWidget.TRIP, key.tune.trip)
-                render(trip, bounds) { drawTrip(it, bounds, text, panel, label) }
+            remain = if (text?.distance == null && text?.duration == null) drop(remain) else {
+                val bounds = layout.widgetBounds(ClusterWidget.REMAIN, key.tune.remain)
+                render(remain, bounds) { drawRemain(it, bounds, checkNotNull(text), panel, label) }
+            }
+            arrive = if (text?.lights == null && text?.arrival == null) drop(arrive) else {
+                val bounds = layout.widgetBounds(ClusterWidget.ARRIVE, key.tune.arrive)
+                render(arrive, bounds) { drawArrive(it, bounds, checkNotNull(text), panel, label) }
             }
         }
         if (key.course == null) {
@@ -420,51 +426,42 @@ internal class ClusterGuidance : AutoCloseable {
 
     private class TripItem(val text: String, val light: Boolean = false)
 
-    private fun drawTrip(canvas: Canvas, b: DisplayRect, text: ClusterTripText, panel: Int, label: Int) {
-        val items = listOfNotNull(
-            text.distance?.let { TripItem(it) },
-            text.duration?.let { TripItem(it) },
-            text.lights?.let { TripItem(it.toString(), light = true) },
+    private fun drawRemain(canvas: Canvas, b: DisplayRect, text: ClusterTripText, panel: Int, label: Int) {
+        drawStack(canvas, b, listOfNotNull(text.distance?.let { TripItem(it) }, text.duration?.let { TripItem(it) }),
+            panel, label)
+    }
+
+    private fun drawArrive(canvas: Canvas, b: DisplayRect, text: ClusterTripText, panel: Int, label: Int) {
+        drawStack(canvas, b, listOfNotNull(
+            text.lights?.let { TripItem(clusterLights(it), light = true) },
             text.arrival?.let { TripItem(it) },
-        )
+        ), panel, label)
+    }
+
+    private fun drawStack(canvas: Canvas, b: DisplayRect, items: List<TripItem>, panel: Int, label: Int) {
         if (items.isEmpty()) return
-        drawPanel(canvas, b, panel, minOf(b.height * 0.28f, 28f))
-        paint.typeface = Typeface.DEFAULT
-        paint.textAlign = Paint.Align.LEFT
-        paint.textSize = 100f
-        val separator = " · "
-        val gap = paint.measureText(separator)
-        val widths = items.map { paint.measureText(it.text) + if (it.light) 70f else 0f }
-        val fit = tripLayout(b.width, b.height, widths, gap)
-        val rows = if (fit.rows == 2) {
-            val split = (items.size + 1) / 2
-            listOf(items.take(split), items.drop(split))
-        } else listOf(items)
-        paint.textSize = fit.textSize
-        val iconWidth = fit.textSize * 0.7f
-        rows.forEachIndexed { rowIndex, row ->
-            val centerY = b.y + b.height * (if (rows.size == 1) 0.5f else if (rowIndex == 0) 0.31f else 0.69f)
-            val y = baseline(centerY)
-            val gapNow = paint.measureText(separator)
-            var total = gapNow * (row.size - 1)
-            for (item in row) total += paint.measureText(item.text) + if (item.light) iconWidth else 0f
+        drawPanel(canvas, b, panel, minOf(b.height * 0.22f, 24f))
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textAlign = Paint.Align.CENTER
+        val row = b.height.toFloat() / items.size
+        items.forEachIndexed { index, item ->
+            val centerY = b.y + row * (index + 0.5f)
+            val icon = if (item.light) row * 0.42f else 0f
+            fitText(item.text, row * 0.42f, (b.width * 0.88f - icon).coerceAtLeast(1f), floor = 0.7f)
+            val textWidth = paint.measureText(item.text)
+            val total = textWidth + icon
             var x = b.x + (b.width - total) / 2
-            row.forEachIndexed { index, item ->
-                if (index > 0) {
-                    paint.color = label
-                    paint.alpha = 130
-                    canvas.drawText(separator, x, y, paint)
-                    x += gapNow
-                }
-                if (item.light) {
-                    drawLight(canvas, x + iconWidth * 0.4f, centerY, fit.textSize)
-                    x += iconWidth
-                }
-                paint.color = label
-                canvas.drawText(item.text, x, y, paint)
-                x += paint.measureText(item.text)
+            if (item.light) {
+                drawLight(canvas, x + icon * 0.4f, centerY, paint.textSize)
+                x += icon
             }
+            paint.color = label
+            paint.textAlign = Paint.Align.LEFT
+            canvas.drawText(item.text, x, baseline(centerY), paint)
+            paint.textAlign = Paint.Align.CENTER
         }
+        paint.textAlign = Paint.Align.LEFT
+        paint.typeface = Typeface.DEFAULT
     }
 
     private fun drawLight(canvas: Canvas, cx: Float, cy: Float, size: Float) {
@@ -486,11 +483,13 @@ internal class ClusterGuidance : AutoCloseable {
         banner?.bitmap?.recycle()
         compass?.bitmap?.recycle()
         lanes?.bitmap?.recycle()
-        trip?.bitmap?.recycle()
+        remain?.bitmap?.recycle()
+        arrive?.bitmap?.recycle()
         banner = null
         compass = null
         lanes = null
-        trip = null
+        remain = null
+        arrive = null
         previous = null
     }
 }

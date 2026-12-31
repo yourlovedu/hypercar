@@ -29,6 +29,7 @@ internal object ClusterRecovery {
     private const val DEBOUNCE_MS = 3_000L
     private const val ESCALATE_MS = 30_000L
     private const val WAIT_MS = 8_000L
+    private const val CONFIRM_MS = 2_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutable = MutableStateFlow(State())
@@ -59,6 +60,28 @@ internal object ClusterRecovery {
     }
 
     private suspend fun run(rebuild: Boolean): Int {
+        val first = recover(rebuild)
+        if (rebuild || first != REFRESHED) return first
+        val before = nativeStats()
+        val deadline = SystemClock.elapsedRealtime() + CONFIRM_MS
+        var sent = before[0]
+        var feedback = before[4]
+        while (SystemClock.elapsedRealtime() < deadline) {
+            delay(200)
+            val now = nativeStats()
+            sent = now[0]
+            feedback = now[4]
+            if (sent > before[0] && feedback >= 0) break
+        }
+        HyperCarRepo.log("CLUSTER-MANUAL: refresh sent=${before[0]}->$sent feedback=$feedback")
+        if (sent > before[0] && feedback >= 0) return REFRESHED
+        mutable.value = State(true, ct("重发后仍无确认画面，正在重建仪表视频…",
+            "No confirmed picture after resend. Rebuilding cluster video…"))
+        HyperCarRepo.log("CLUSTER-MANUAL: auto rebuild after refresh sent=${sent > before[0]} feedback=$feedback")
+        return recover(true)
+    }
+
+    private suspend fun recover(rebuild: Boolean): Int {
         val now = SystemClock.elapsedRealtime()
         val before = AmapLinkNavigation.held.describe(now)
         val link = AmapLinkProbe.refresh(HyperCarRepo.clusterContext, manual = true)
@@ -82,8 +105,7 @@ internal object ClusterRecovery {
     }
 
     private fun message(code: Int): String = when (code) {
-        REFRESHED -> ct("已重新发送画面。仍无画面时，30 秒内再点一次将重建仪表视频。",
-            "Picture resent. Tap again within 30 s to rebuild the cluster video.")
+        REFRESHED -> ct("已重新发出仪表画面", "Cluster picture resent")
         RESTORED -> ct("仪表视频已恢复", "Cluster video restored")
         SUGGESTED -> ct("车机未响应，请在仪表上切到其他页再切回", "No response. Switch to another cluster page and back.")
         MAIN_BUSY -> ct("主屏正被车机占用，请稍后再试", "The car is using the main screen. Try again later.")

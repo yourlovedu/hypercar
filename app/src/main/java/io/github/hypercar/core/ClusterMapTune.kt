@@ -7,7 +7,8 @@ import kotlin.math.roundToInt
 internal enum class ClusterWidget(val key: String, val defaultWidth: Int, val defaultHeight: Int) {
     TURN("turn", 420, 130),
     LANE("lane", 480, 84),
-    TRIP("trip", 612, 72),
+    REMAIN("remain", 300, 100),
+    ARRIVE("arrive", 300, 100),
 }
 
 internal data class ClusterOverlayTune(
@@ -28,7 +29,8 @@ internal data class ClusterMapTune(
     val zoomPercent: Int = 100,
     val lanes: ClusterOverlayTune = ClusterOverlayTune(),
     val turn: ClusterOverlayTune = ClusterOverlayTune(),
-    val trip: ClusterOverlayTune = ClusterOverlayTune(),
+    val remain: ClusterOverlayTune = ClusterOverlayTune(),
+    val arrive: ClusterOverlayTune = ClusterOverlayTune(offsetX = 312),
 ) {
     val usesSourceFit: Boolean
         get() = fullDisplay || offsetX != 0 || offsetY != 0 || zoomPercent != 100
@@ -36,7 +38,8 @@ internal data class ClusterMapTune(
     fun widget(widget: ClusterWidget) = when (widget) {
         ClusterWidget.TURN -> turn
         ClusterWidget.LANE -> lanes
-        ClusterWidget.TRIP -> trip
+        ClusterWidget.REMAIN -> remain
+        ClusterWidget.ARRIVE -> arrive
     }
 
     companion object {
@@ -55,7 +58,8 @@ internal data class ClusterMapTune(
             zoomPercent = SettingsStore.clusterZoomPercent,
             lanes = SettingsStore.clusterWidget(ClusterWidget.LANE),
             turn = SettingsStore.clusterWidget(ClusterWidget.TURN),
-            trip = SettingsStore.clusterWidget(ClusterWidget.TRIP),
+            remain = SettingsStore.clusterWidget(ClusterWidget.REMAIN),
+            arrive = SettingsStore.clusterWidget(ClusterWidget.ARRIVE),
         )
 
         /** Accepts typed integers, including full-width minus signs, and clamps to the range. */
@@ -75,7 +79,8 @@ internal fun ClusterMapLayout.widgetBounds(widget: ClusterWidget, tune: ClusterO
     return when (widget) {
         ClusterWidget.TURN -> DisplayRect(safe.x + tune.offsetX, top + tune.offsetY, width, height)
         ClusterWidget.LANE -> DisplayRect(safe.right - width + tune.offsetX, top + tune.offsetY, width, height)
-        ClusterWidget.TRIP -> DisplayRect(safe.x + tune.offsetX, safe.bottom - height + tune.offsetY, width, height)
+        ClusterWidget.REMAIN, ClusterWidget.ARRIVE ->
+            DisplayRect(safe.x + tune.offsetX, safe.bottom - height + tune.offsetY, width, height)
     }
 }
 

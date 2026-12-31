@@ -15,12 +15,28 @@ internal object CarWifiJoinPolicy {
         station != WifiJoinDiagnostics.StationProgress.ACTIVE &&
             if (shellArmed) awaitingChoice else station == WifiJoinDiagnostics.StationProgress.IDLE
 
+    private fun invalidCredential(declared: Int?, password: String): String? = when {
+        declared == 1 || declared != null && declared !in 0..4 -> "unsupported_security"
+        password.isEmpty() -> if (declared == null || declared == 0) null else "missing_passphrase"
+        // WPA3-Personal derives its key from the passphrase; the raw WPA2 key cannot replace it.
+        RawWpaKey.matches(password) -> when (declared) {
+            2, 3 -> null
+            4 -> "raw_key_for_wpa3"
+            else -> "raw_key_requires_wpa2"
+        }
+        password.length !in 8..63 -> "unsupported_passphrase_length"
+        else -> null
+    }
+
+    // Do not expose the actual password, its length or the network name in diagnostics.
+    fun rejectionReason(declared: Int?, password: String): String =
+        invalidCredential(declared, password) ?: "unsupported_by_device"
+
     fun security(declared: Int?, password: String): Security? = when {
-        declared == 1 || declared != null && declared !in 0..4 -> null // WEP/unknown
-        password.isEmpty() -> if (declared == null || declared == 0) Security.OPEN else null
-        password.length !in 8..63 -> null
+        invalidCredential(declared, password) != null -> null
+        password.isEmpty() -> Security.OPEN
         declared == 4 -> Security.WPA3
-        else -> Security.WPA2 // legacy 0-with-password and WPA2/WPA3 transition keep WPA2
+        else -> Security.WPA2 // legacy 0-with-password, raw keys and WPA2/WPA3 transition keep WPA2
     }
 
     // The unqualified legacy channel number is not enough to infer a 6 GHz band.

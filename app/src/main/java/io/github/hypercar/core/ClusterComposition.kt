@@ -50,6 +50,8 @@ internal data class ClusterGuidanceKey(
     fun bannerChanged(old: ClusterGuidanceKey?) = geometryOrColorChanged(old) || turn != old?.turn
     fun lanesChanged(old: ClusterGuidanceKey?) = geometryOrColorChanged(old) || lanes != old?.lanes
     fun tripChanged(old: ClusterGuidanceKey?) = geometryOrColorChanged(old) || trip != old?.trip
+    fun remainChanged(old: ClusterGuidanceKey?) = tripChanged(old)
+    fun arriveChanged(old: ClusterGuidanceKey?) = tripChanged(old)
     fun compassChanged(old: ClusterGuidanceKey?) = geometryOrColorChanged(old) || course != old?.course
 }
 

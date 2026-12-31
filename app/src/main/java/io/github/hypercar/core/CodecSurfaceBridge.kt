@@ -34,6 +34,7 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
     private val clusterCompass = ClusterTexture(2, "compass", "compassRect")
     private val clusterLanes = ClusterTexture(3, "lanes", "lanesRect")
     private val clusterTrip = ClusterTexture(4, "trip", "tripRect")
+    private val clusterArrive = ClusterTexture(5, "arrive", "arriveRect")
     private val clusterVertices = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
     private val frameSignal = Object()
     @Volatile private var latestMapFrameSeq = 0L
@@ -543,6 +544,7 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
         probe: ClusterPixelProbe.Sample? = null,
         lanes: ClusterOverlay? = null,
         trip: ClusterOverlay? = null,
+        arrive: ClusterOverlay? = null,
         drawMap: Boolean = true,
     ): Boolean {
         if (!hasLiveMapFrame(frameFloorNs) || !output.isValid) return false
@@ -556,6 +558,7 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
             clusterCompass.reset()
             clusterLanes.reset()
             clusterTrip.reset()
+            clusterArrive.reset()
             clusterSurfaceRef = output
             clusterWindow = EGL14.eglCreateWindowSurface(display, config, output, intArrayOf(EGL14.EGL_NONE), 0)
             if (clusterWindow == EGL14.EGL_NO_SURFACE) {
@@ -598,10 +601,12 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
                         uniform sampler2D compass;
                         uniform sampler2D lanes;
                         uniform sampler2D trip;
+                        uniform sampler2D arrive;
                         uniform vec4 bannerRect;
                         uniform vec4 compassRect;
                         uniform vec4 lanesRect;
                         uniform vec4 tripRect;
+                        uniform vec4 arriveRect;
                         uniform float mapBrightness;
                         uniform float overlayOnly;
                         uniform float drawOverlays;
@@ -618,6 +623,7 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
                                 color = blendTile(color, banner, bannerRect);
                                 color = blendTile(color, lanes, lanesRect);
                                 color = blendTile(color, trip, tripRect);
+                                color = blendTile(color, arrive, arriveRect);
                                 color = blendTile(color, compass, compassRect);
                             }
                             gl_FragColor = color;
@@ -677,7 +683,8 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
             if (!clusterBanner.bind(clusterProgram, banner, targetHeight, performance) ||
                 !clusterCompass.bind(clusterProgram, compass, targetHeight, performance) ||
                 !clusterLanes.bind(clusterProgram, lanes, targetHeight, performance) ||
-                !clusterTrip.bind(clusterProgram, trip, targetHeight, performance)) return false
+                !clusterTrip.bind(clusterProgram, trip, targetHeight, performance) ||
+                !clusterArrive.bind(clusterProgram, arrive, targetHeight, performance)) return false
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(clusterProgram, "image"), 0)
@@ -731,6 +738,7 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
         clusterCompass.reset()
         clusterLanes.reset()
         clusterTrip.reset()
+        clusterArrive.reset()
     }
 
     /** Stop drawing before the map display is rebound, while leaving its surface valid. */
@@ -757,6 +765,7 @@ internal class CodecSurfaceBridge(output: Surface, private val sw: Int, private 
                 clusterCompass.delete()
                 clusterLanes.delete()
                 clusterTrip.delete()
+                clusterArrive.delete()
                 if (clusterProgram != 0) GLES20.glDeleteProgram(clusterProgram)
                 if (overlayId != 0) GLES20.glDeleteTextures(1, intArrayOf(overlayId), 0)
                 if(program!=0)GLES20.glDeleteProgram(program)

@@ -4,6 +4,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CarWifiJoinPolicyTest {
+    @Test fun unsupportedCredentialsReportOnlyTheReasonAndKeepTheExistingLimits() {
+        for (size in listOf(7, 64)) {
+            val password = "q".repeat(size)
+            assertNull(CarWifiJoinPolicy.security(2, password))
+            assertEquals("unsupported_passphrase_length", CarWifiJoinPolicy.rejectionReason(2, password))
+        }
+        for (size in listOf(8, 63)) {
+            assertEquals(CarWifiJoinPolicy.Security.WPA2, CarWifiJoinPolicy.security(2, "a".repeat(size)))
+        }
+        assertEquals("missing_passphrase", CarWifiJoinPolicy.rejectionReason(2, ""))
+        assertEquals("unsupported_security", CarWifiJoinPolicy.rejectionReason(1, ""))
+        assertEquals("unsupported_by_device", CarWifiJoinPolicy.rejectionReason(4, "valid-pass"))
+    }
+
+    @Test fun onlyExplicitWpa2AndTransitionAcceptRawKeys() {
+        val key = "0123456789abcdef".repeat(4)
+        for (declared in listOf(2, 3))
+            assertEquals(CarWifiJoinPolicy.Security.WPA2, CarWifiJoinPolicy.security(declared, key))
+        for (declared in listOf(null, 0)) {
+            assertNull(CarWifiJoinPolicy.security(declared, key))
+            assertEquals("raw_key_requires_wpa2", CarWifiJoinPolicy.rejectionReason(declared, key))
+            assertEquals(CarWifiJoinPolicy.Security.WPA2, CarWifiJoinPolicy.security(declared, key.take(63)))
+        }
+        assertEquals(CarWifiJoinPolicy.Security.WPA3, CarWifiJoinPolicy.security(4, key.take(63)))
+        assertNull(CarWifiJoinPolicy.security(4, key))
+        assertEquals("raw_key_for_wpa3", CarWifiJoinPolicy.rejectionReason(4, key))
+        for (declared in listOf(1, 99)) assertNull(CarWifiJoinPolicy.security(declared, key))
+        for (password in listOf(key + "0", key.dropLast(1) + "g"))
+            assertEquals("unsupported_passphrase_length", CarWifiJoinPolicy.rejectionReason(2, password))
+    }
+
     @Test fun secondaryStationNeedsEvidenceThatTheShellPickerHasNotSelectedAnAp() {
         val unaided = WifiJoinDiagnostics.StationProgress.UNKNOWN
         assertFalse(CarWifiJoinPolicy.canReleaseDirectedRequest(unaided, shellArmed = false, awaitingChoice = false))

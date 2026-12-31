@@ -112,8 +112,10 @@ internal fun ClusterSettingsSection(connected: Boolean) {
     WidgetGroup(ClusterWidget.TURN, ct("转向信息", "Turn guidance"), null, tune.turn)
     WidgetGroup(ClusterWidget.LANE, ct("车道指示", "Lanes"),
         ct("以右边缘为基准，车道变多时向左延伸。宽度是最大宽度。", "Anchored on the right. Width is the maximum."), tune.lanes)
-    WidgetGroup(ClusterWidget.TRIP, ct("行程信息", "Trip"),
-        ct("框够宽时排一行，偏窄偏高时排两行。", "One row when wide, two rows when narrow and tall."), tune.trip)
+    WidgetGroup(ClusterWidget.REMAIN, ct("剩余行程", "Remaining trip"),
+        ct("第一行还有多远，第二行还要多长时间。", "First line distance left, second line time left."), tune.remain)
+    WidgetGroup(ClusterWidget.ARRIVE, ct("到达信息", "Arrival"),
+        ct("第一行红绿灯个数，第二行到达时间。", "First line traffic lights, second line arrival time."), tune.arrive)
 }
 
 @Composable

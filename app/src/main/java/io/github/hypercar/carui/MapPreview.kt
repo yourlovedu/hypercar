@@ -188,10 +188,31 @@ object MapPreview {
     private val cardTrace = MapCardFirstFrameTrace<MainScreenFirstFrame>()
     private val cardInput = MapCardInputState()
 
+    @Volatile var phoneHandoff = false
+        private set
+
     internal fun currentInstrumentMap(): InstrumentMapSource.Binding? = instrumentMap.current?.takeIf {
-        it.displayId == displayId && it.provider == activeProvider && it.provider == HyperCarRepo.selfInstrumentProvider &&
+        !phoneHandoff &&
+            it.displayId == displayId && it.provider == activeProvider && it.provider == HyperCarRepo.selfInstrumentProvider &&
             (it.presentation != MapPresentation.CARD || target?.current() == true) &&
             (it.provider == MapProvider.AMAP || ownsMapEngine()) && it.authorized
+    }
+
+    internal fun setPhoneHandoff(on: Boolean) {
+        phoneHandoff = on
+        if (on) {
+            _status.value = CarUiText(R.string.car_map_loading)
+            _cardRetry.value = null
+        } else if (_cardRetry.value == null) {
+            _status.value = null
+        }
+        HyperCarRepo.log("CARUI-PREVIEW: phone handoff=$on display=$displayId")
+    }
+
+    internal fun resumeCarMapAfterPhone() {
+        val id = displayId
+        if (id <= 0 || !carMode) return
+        resumeAmapTask(id, MapPresentation.FULLSCREEN) { displayId == id && !phoneHandoff }
     }
     internal fun pauseInstrumentMapForLock(paused: Boolean) {
         instrumentMap.setPausedForLock(paused)
@@ -253,6 +274,7 @@ object MapPreview {
     }
 
     private fun offerRetainedCardRetry(card: CardTarget, frameFromMs: Long) {
+        if (phoneHandoff) return
         _status.value = CarUiText(R.string.car_map_retry_needed)
         _cardRetry.value = RetainedCardRetry(currentProjectionOutput(), frameFromMs)
         // The frame can arrive just before publishing the retry or while this lock is held.
@@ -980,7 +1002,7 @@ object MapPreview {
             if (awaitRetainedCardFrame(::ownsOutput, { card.lastFrameAtMs }, attachedAt)) return@launch
             // A retained Surface can be valid while its activity has already gone away.
             // Inspect off-lock, and give UCar one singleTop resume before offering a rebuild.
-            fun missing() = !rebind.activityRequested && ownsOutput() && canAttach() && output.display.owner === binder &&
+            fun missing() = !phoneHandoff && !rebind.activityRequested && ownsOutput() && canAttach() && output.display.owner === binder &&
                 card.lastFrameAtMs < attachedAt && activeProvider == MapProvider.AMAP && carMode &&
                 activeCardRetry == null && _cardRetry.value == null
             val occupant = inspectAmapDisplay(id, checkEmpty = true, ::missing)
@@ -1000,6 +1022,7 @@ object MapPreview {
     }
 
     internal suspend fun retryRetainedCard(expected: Any, allowed: () -> Boolean) {
+        if (phoneHandoff) return
         val original = mapDisplay
         val retry = _cardRetry.value ?: return
         if (retry !== expected || !allowed()) return
@@ -1051,7 +1074,7 @@ object MapPreview {
                 checkMap(SpikeShell.isConnected(), result) { CarUiText(R.string.car_map_shizuku_failed) }
             }
             val service = SpikeShell.userServiceBinder
-            fun missing() = current() && mapDisplay === original && original.owner === service &&
+            fun missing() = !phoneHandoff && current() && mapDisplay === original && original.owner === service &&
                 service != null && SpikeShell.userServiceBinder === service &&
                 !retry.matches(currentProjectionOutput(), card.lastFrameAtMs)
             var requestActivity = true

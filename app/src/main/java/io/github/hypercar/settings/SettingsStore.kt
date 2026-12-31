@@ -242,15 +242,25 @@ object SettingsStore {
     internal fun clusterWidget(widget: io.github.hypercar.core.ClusterWidget): io.github.hypercar.core.ClusterOverlayTune {
         val store = p()
         val key = "cluster_${widget.key}_"
+        val saved = listOf("x", "y", "scale", "w", "h").any { store.contains(key + it) }
+        if (!saved) {
+            val offsetX = if (widget == io.github.hypercar.core.ClusterWidget.ARRIVE) 312 else 0
+            return io.github.hypercar.core.ClusterOverlayTune(offsetX, 0, widget.defaultWidth, widget.defaultHeight)
+        }
+        // Pixel sizes are written by the current editor. Read those offsets as stored.
+        if (store.contains(key + "w") || store.contains(key + "h")) {
+            return io.github.hypercar.core.ClusterOverlayTune(
+                store.getInt(key + "x", 0).coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX),
+                store.getInt(key + "y", 0).coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX),
+                store.getInt(key + "w", widget.defaultWidth).coerceIn(io.github.hypercar.core.ClusterMapTune.WIDTH_MIN,
+                    io.github.hypercar.core.ClusterMapTune.WIDTH_MAX),
+                store.getInt(key + "h", widget.defaultHeight).coerceIn(io.github.hypercar.core.ClusterMapTune.HEIGHT_MIN,
+                    io.github.hypercar.core.ClusterMapTune.HEIGHT_MAX),
+            )
+        }
         val touched = store.contains(key + "x") || store.contains(key + "y") || store.contains(key + "scale")
-        val legacy = io.github.hypercar.core.legacyWidgetTune(widget, store.getInt(key + "x", 0),
+        return io.github.hypercar.core.legacyWidgetTune(widget, store.getInt(key + "x", 0),
             store.getInt(key + "y", 0), store.getInt(key + "scale", 100), touched)
-        return legacy.copy(
-            width = store.getInt(key + "w", legacy.width).coerceIn(io.github.hypercar.core.ClusterMapTune.WIDTH_MIN,
-                io.github.hypercar.core.ClusterMapTune.WIDTH_MAX),
-            height = store.getInt(key + "h", legacy.height).coerceIn(io.github.hypercar.core.ClusterMapTune.HEIGHT_MIN,
-                io.github.hypercar.core.ClusterMapTune.HEIGHT_MAX),
-        )
     }
 
     internal fun setClusterWidget(widget: io.github.hypercar.core.ClusterWidget,
@@ -264,6 +274,7 @@ object SettingsStore {
             edit.putInt(key + "y", tune.offsetY.coerceIn(CLUSTER_OFFSET_MIN, CLUSTER_OFFSET_MAX))
             edit.putInt(key + "w", tune.widthFor(widget))
             edit.putInt(key + "h", tune.heightFor(widget))
+            edit.remove(key + "scale")
         }
         edit.apply()
     }

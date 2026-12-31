@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.hypercar.carui.MapPhoneHandoff
 import io.github.hypercar.core.ClusterActivity
 import io.github.hypercar.core.ClusterDiagnostics
 import io.github.hypercar.core.ClusterMapStatus
@@ -41,6 +42,7 @@ internal fun ClusterStatusCard(connected: Boolean) {
     val status by ClusterMapStatus.snapshot.collectAsStateWithLifecycle()
     val report by ClusterDiagnostics.report.collectAsStateWithLifecycle()
     val recovery by ClusterRecovery.state.collectAsStateWithLifecycle()
+    val handoff by MapPhoneHandoff.state.collectAsStateWithLifecycle()
     val available = remember(SettingsRevision.value) { clusterSettingsAvailable(SettingsStore.projectionTarget) }
     val current = status
     val active = connected && (current != null || available)
@@ -52,6 +54,15 @@ internal fun ClusterStatusCard(connected: Boolean) {
             CapsuleButton(text = ct("恢复仪表盘", "Restore cluster"), onClick = { ClusterRecovery.request() },
                 modifier = Modifier.fillMaxWidth(), enabled = !recovery.busy)
             recovery.message?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(8.dp))
+            CapsuleButton(
+                text = if (handoff.onPhone) ct("切回车机", "Return to car") else ct("在手机上导航", "Navigate on phone"),
+                onClick = { if (handoff.onPhone) MapPhoneHandoff.returnToCar() else MapPhoneHandoff.openOnPhone() },
+                modifier = Modifier.fillMaxWidth(), enabled = !handoff.busy)
+            handoff.message?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(it, color = TextPrimary, style = MaterialTheme.typography.bodySmall)
             }

@@ -19,6 +19,10 @@ internal fun clusterDuration(seconds: Long): String {
 
 internal fun clusterArrival(time: String) = ct("${time}到达", "ETA $time")
 
+internal fun clusterLights(count: Int) = ct("${count}个红绿灯", "$count lights")
+
+internal fun clusterArrivalClock(time: String) = time
+
 internal enum class LaneBranch { STRAIGHT, LEFT, RIGHT, UTURN, UTURN_RIGHT }
 
 internal fun laneBranches(action: Int): List<LaneBranch> = when (action) {

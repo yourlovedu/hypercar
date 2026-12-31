@@ -1800,6 +1800,69 @@ class Iap2MediaBluetoothTest {
         assertEquals(live, resolve(address)?.credential)
     }
 
+    @Test fun unusableHotspotIsNotReportedAsMissingOrPublishedOnLateReplay() {
+        val invalid = "q".repeat(64)
+        val start = Iap2Csm.encode(0x4301, Iap2Csm.group(1,
+            Iap2Csm.string(0, "rejected-ap"), Iap2Csm.string(1, invalid),
+            Iap2Csm.string(3, "192.168.5.2"), Iap2Csm.u8(4, 2)) + Iap2Csm.u32(2, 7000))
+        val channel = Channel(wifiReply = wifiCredentials("rejected-ap", invalid) + start)
+        val lines = mutableListOf<String>()
+        val reports = mutableListOf<CarPlayEndpoint>()
+        val sender = Iap2SenderSession(channel, lines::add, onEndpoint = reports::add,
+            profile = HeadUnitProfiles.WINPLAY, nanoTime = { channel.time }, verifyAccessory = ::fixtureProof)
+        assertTrue(sender.run(30_000).ssid.isNullOrEmpty())
+        assertTrue(lines.any { "已收到 0x4301" in it && "未取得可用端点" in it })
+        for (id in listOf("0x5703", "0x4301")) {
+            assertTrue(lines.any { id in it && "unsupported_passphrase_length" in it })
+        }
+        assertTrue(reports.isEmpty())
+        channel.queue += start
+        channel.queue += wifiCredentials("valid-ap")
+        channel.endWhenEmpty = true
+        sender.pumpIncomingForever()
+        assertEquals("valid-ap", reports.single().ssid)
+        assertTrue(reports.single().ipAddresses.isEmpty())
+        assertFalse(lines.any { invalid in it || "rejected-ap" in it || "仍回调端点" in it })
+    }
+
+    @Test fun supportedRawWpaKeyIsPublishedInCanonicalFormAndStaysOutOfTheLog() {
+        val key = "0123456789abcdef".repeat(4)
+        val channel = Channel(wifiReply = wifiCredentials("raw-key-ap", key.uppercase()))
+        val lines = mutableListOf<String>()
+        val reports = mutableListOf<CarPlayEndpoint>()
+        val sender = Iap2SenderSession(channel, lines::add, onEndpoint = reports::add,
+            profile = HeadUnitProfiles.WINPLAY, nanoTime = { channel.time }, verifyAccessory = ::fixtureProof,
+            rawWifiRequestSupported = { it.passphrase == key && it.securityType == 2 })
+        assertEquals("raw-key-ap", sender.run(10_000).ssid)
+        assertEquals(key, reports.last().passphrase)
+        assertFalse(lines.any { it.contains(key, ignoreCase = true) || "credentials ignored" in it })
+    }
+
+    @Test fun unsupportedRawRequestCannotRetireWorkingCredentialsOrPublishItsRoute() {
+        val key = "0123456789ABCDEF".repeat(4)
+        val lines = mutableListOf<String>()
+        val reports = mutableListOf<CarPlayEndpoint>()
+        val channel = Channel()
+        val sender = Iap2SenderSession(channel, lines::add, onEndpoint = reports::add,
+            profile = HeadUnitProfiles.WINPLAY, nanoTime = { channel.time }, verifyAccessory = ::fixtureProof,
+            rawWifiRequestSupported = { false })
+        assertEquals("fixture-ap", sender.run(10_000).ssid)
+        reports.clear()
+        channel.queue += wifiCredentials("fixture-ap", key) +
+            Iap2Csm.encode(0x4301, Iap2Csm.group(1, Iap2Csm.string(0, "fixture-ap"),
+                Iap2Csm.string(1, key), Iap2Csm.string(3, "192.168.5.8"), Iap2Csm.u8(4, 3)) +
+                Iap2Csm.u32(2, 7000)) +
+            Iap2Csm.encode(0x4301, Iap2Csm.group(1, Iap2Csm.string(3, "192.168.5.2")) + Iap2Csm.u32(2, 7000))
+        channel.endWhenEmpty = true
+        sender.pumpIncomingForever()
+        val route = reports.single()
+        assertEquals("fixture-pass", route.passphrase)
+        assertEquals(listOf("192.168.5.2"), route.ipAddresses)
+        for (message in listOf("5703", "4301"))
+            assertTrue(lines.any { message in it && "raw_wpa_key_unsupported" in it })
+        assertFalse(lines.any { it.contains(key, ignoreCase = true) })
+    }
+
     @Test fun unsupportedSecurityNeverPublishesOrReplacesTheCurrentRoute() {
         val peer = "00:11:22:33:44:55"
         val history = Iap2WifiCredentialHistory().forReceiver(peer)

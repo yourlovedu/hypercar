@@ -21,7 +21,8 @@ class ClusterWidgetsTest {
     @Test fun widgetsUsePixelSizesAndLanesGrowLeft() {
         assertEquals(DisplayRect(524, 197, 300, 100),
             layout.widgetBounds(ClusterWidget.TURN, ClusterOverlayTune(10, 5, 300, 100)))
-        assertEquals(718, layout.widgetBounds(ClusterWidget.TRIP, ClusterOverlayTune()).bottom)
+        assertEquals(718, layout.widgetBounds(ClusterWidget.REMAIN, ClusterOverlayTune()).bottom)
+        assertEquals(826, layout.widgetBounds(ClusterWidget.ARRIVE, ClusterOverlayTune(offsetX = 312)).x)
         val box = layout.widgetBounds(ClusterWidget.LANE, ClusterOverlayTune())
         assertEquals(1126, box.right)
         val few = laneStripBounds(box, 2)
@@ -35,12 +36,22 @@ class ClusterWidgetsTest {
     @Test fun legacyScaleBecomesPixels() {
         assertEquals(ClusterOverlayTune(0, 140, 480, 84), legacyWidgetTune(ClusterWidget.LANE, 0, 0, 100, false))
         assertEquals(ClusterOverlayTune(20, 30, 630, 195), legacyWidgetTune(ClusterWidget.TURN, 20, 30, 150, true))
+        assertEquals(ClusterOverlayTune(10, 0, 612, 84), legacyWidgetTune(ClusterWidget.LANE, 10, 0, 100, true))
+        assertEquals(ClusterOverlayTune(-112, 0, 490, 67), legacyWidgetTune(ClusterWidget.LANE, 10, 0, 80, true))
+    }
+
+    @Test fun savedLanePixelsMoveByTen() {
+        val first = layout.widgetBounds(ClusterWidget.LANE, ClusterOverlayTune(0, 0, 480, 84))
+        val next = layout.widgetBounds(ClusterWidget.LANE, ClusterOverlayTune(10, 0, 480, 84))
+        assertEquals(10, next.x - first.x)
+        assertEquals(first.right + 10, next.right)
     }
 
     @Test fun textAndTripLayout() {
         assertEquals("350 m", clusterDistance(350))
         assertEquals("1.5 km", clusterDistance(1500))
         val items = listOf(300f, 300f, 150f, 400f)
+        assertEquals("4个红绿灯", clusterLights(4))
         assertEquals(1, tripLayout(612, 72, items, 50f).rows)
         assertEquals(2, tripLayout(300, 160, items, 50f).rows)
         assertEquals(listOf(LaneBranch.STRAIGHT, LaneBranch.LEFT), laneBranches(2))
